@@ -6,8 +6,11 @@ struct HomeView: View {
     @State private var activeApp: MiniAppItem?
     @State private var showImporter = false
     @State private var showGuide = false
+    @State private var isManaging = false
     @State private var searchText = ""
     @State private var alertMessage: String?
+    @State private var pendingDelete: MiniAppItem?
+    @State private var pendingImport: PendingImport?
 
     private let columns = [
         GridItem(.adaptive(minimum: 100), spacing: 16)
@@ -27,13 +30,29 @@ struct HomeView: View {
         NavigationView {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    // Welcome card
+                    // Welcome / manage tip card
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("离线工具与横屏游戏盒子")
-                            .font(.headline)
-                        Text("点右上角 + 导入任意 .zip 小程序或小游戏，免证书、免重装、支持自动横竖屏与原生相册保存。")
+                        HStack {
+                            Text(isManaging ? "管理模式（点红色按钮可删除/隐藏）" : "离线工具与横屏游戏盒子")
+                                .font(.headline)
+                            Spacer()
+                            Text("共 \(store.apps.count) 个")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                        }
+                        Text(isManaging
+                             ? "内置示例删除后仅隐藏，可随时点“恢复内置示例”找回；已导入的小程序删除时会移除对应本地文件。"
+                             : "支持同时导入无限个 .zip 小程序或横屏游戏；更新大梦软件盒时请直接覆盖安装，不会丢失任何数据。")
                             .font(.footnote)
                             .foregroundColor(.secondary)
+
+                        if isManaging && !store.hiddenBuiltInIds.isEmpty {
+                            Button("恢复隐藏的内置示例") {
+                                store.restoreAllBuiltIns()
+                            }
+                            .font(.footnote)
+                            .padding(.top, 2)
+                        }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(14)
@@ -44,7 +63,11 @@ struct HomeView: View {
                     LazyVGrid(columns: columns, spacing: 18) {
                         ForEach(filteredApps) { app in
                             Button {
-                                activeApp = app
+                                if isManaging {
+                                    pendingDelete = app
+                                } else {
+                                    activeApp = app
+                                }
                             } label: {
                                 VStack(spacing: 8) {
                                     ZStack(alignment: .topTrailing) {
@@ -54,7 +77,13 @@ struct HomeView: View {
                                             .background(Color(.secondarySystemBackground))
                                             .cornerRadius(18)
 
-                                        if app.orientation == "landscape" {
+                                        if isManaging {
+                                            Image(systemName: "minus.circle.fill")
+                                                .font(.system(size: 22))
+                                                .foregroundColor(.red)
+                                                .background(Circle().fill(Color.white).padding(2))
+                                                .offset(x: 6, y: -6)
+                                        } else if app.orientation == "landscape" {
                                             Text("横屏")
                                                 .font(.system(size: 9, weight: .bold))
                                                 .foregroundColor(.white)
@@ -80,12 +109,10 @@ struct HomeView: View {
                                 } label: {
                                     Label("打开", systemImage: "play.fill")
                                 }
-                                if !app.isBuiltIn {
-                                    Button(role: .destructive) {
-                                        store.deleteApp(app)
-                                    } label: {
-                                        Label("删除此小程序", systemImage: "trash")
-                                    }
+                                Button(role: .destructive) {
+                                    pendingDelete = app
+                                } label: {
+                                    Label(app.isBuiltIn ? "隐藏内置示例" : "删除此小程序", systemImage: "trash")
                                 }
                             }
                         }
@@ -112,7 +139,13 @@ struct HomeView: View {
                         Image(systemName: "questionmark.circle")
                     }
                 }
-                ToolbarItem(placement: .navigationBarTrailing) {
+                ToolbarItemGroup(placement: .navigationBarTrailing) {
+                    Button {
+                        withAnimation { isManaging.toggle() }
+                    } label: {
+                        Text(isManaging ? "完成" : "管理")
+                            .fontWeight(isManaging ? .semibold : .regular)
+                    }
                     Button {
                         showImporter = true
                     } label: {
@@ -135,6 +168,46 @@ struct HomeView: View {
             .sheet(isPresented: $showGuide) {
                 GuideSheetView()
             }
+            .confirmationDialog(
+                pendingDelete.map { $0.isBuiltIn ? "确定隐藏「\($0.name)」吗？" : "确定删除「\($0.name)」吗？" } ?? "",
+                isPresented: Binding(
+                    get: { pendingDelete != nil },
+                    set: { if !$0 { pendingDelete = nil } }
+                ),
+                titleVisibility: .visible
+            ) {
+                Button(pendingDelete?.isBuiltIn == true ? "隐藏（可恢复）" : "确认删除", role: .destructive) {
+                    if let target = pendingDelete {
+                        store.deleteApp(target)
+                    }
+                    pendingDelete = nil
+                }
+                Button("取消", role: .cancel) {
+                    pendingDelete = nil
+                }
+            }
+            .confirmationDialog(
+                pendingImport.map { "已存在相同 ID 的「\($0.existingApp.name)」，请选择处理方式：" } ?? "",
+                isPresented: Binding(
+                    get: { pendingImport != nil },
+                    set: { if !$0 { cleanupConflict() } }
+                ),
+                titleVisibility: .visible
+            ) {
+                Button("覆盖更新（保留位置）") {
+                    if let conflict = pendingImport {
+                        resolveConflict(conflict, overwrite: true)
+                    }
+                }
+                Button("作为新应用同时保留两个") {
+                    if let conflict = pendingImport {
+                        resolveConflict(conflict, overwrite: false)
+                    }
+                }
+                Button("取消", role: .cancel) {
+                    cleanupConflict()
+                }
+            }
             .alert("提示", isPresented: Binding(
                 get: { alertMessage != nil },
                 set: { if !$0 { alertMessage = nil } }
@@ -152,14 +225,46 @@ struct HomeView: View {
         case .success(let urls):
             guard let url = urls.first else { return }
             do {
-                let imported = try store.importZip(from: url)
-                alertMessage = "已成功导入「\(imported.name)」（\(imported.orientationLabel)）"
+                let outcome = try store.importZip(from: url)
+                if let conflict = outcome.conflict {
+                    pendingImport = conflict
+                } else if let imported = outcome.item {
+                    alertMessage = "已成功导入「\(imported.name)」（\(imported.orientationLabel)）"
+                }
             } catch {
                 alertMessage = "导入失败：\(error.localizedDescription)"
             }
         case .failure(let error):
             alertMessage = "选择文件失败：\(error.localizedDescription)"
         }
+    }
+
+    private func resolveConflict(_ conflict: PendingImport, overwrite: Bool) {
+        let tempURL = conflict.tempZipURL
+        pendingImport = nil
+        do {
+            let outcome = try store.importZip(
+                from: tempURL,
+                overwriteExistingId: overwrite ? conflict.existingApp.id : nil,
+                forceKeepBoth: !overwrite
+            )
+            try? FileManager.default.removeItem(at: tempURL)
+            if let imported = outcome.item {
+                alertMessage = overwrite
+                    ? "已更新「\(imported.name)」"
+                    : "已作为新应用导入「\(imported.name)」（两个均保留）"
+            }
+        } catch {
+            try? FileManager.default.removeItem(at: tempURL)
+            alertMessage = "操作失败：\(error.localizedDescription)"
+        }
+    }
+
+    private func cleanupConflict() {
+        if let conflict = pendingImport {
+            try? FileManager.default.removeItem(at: conflict.tempZipURL)
+        }
+        pendingImport = nil
     }
 }
 
@@ -169,10 +274,10 @@ private struct GuideSheetView: View {
     var body: some View {
         NavigationView {
             Form {
-                Section(header: Text("如何添加新工具或横屏游戏")) {
-                    Text("1. 将网页工具或 H5/Cocos/Godot 游戏打包成 .zip 文件。")
-                    Text("2. 根目录放置 index.html 和可选的 manifest.json。")
-                    Text("3. 点首页右上角 + 导入即可，无需重新安装大梦软件盒。")
+                Section(header: Text("如何添加 / 管理多个小程序")) {
+                    Text("1. 点首页右上角 + 导入任意 .zip 小程序或小游戏。")
+                    Text("2. 遇到相同 ID 会弹窗让你选择「覆盖更新」还是「保留两个」，绝不会偷偷删掉旧软件。")
+                    Text("3. 点右上角「管理」可显示红色删除按钮，随时手动删除或隐藏。")
                 }
                 .font(.subheadline)
 
@@ -190,11 +295,12 @@ private struct GuideSheetView: View {
                     .font(.system(.caption, design: .monospaced))
                 }
 
-                Section(header: Text("可用的原生能力 (window.DamengBox)")) {
-                    Text("• saveVideoToPhotos(url) — 下载视频并存入相册")
-                    Text("• saveImageToPhotos(src) — 保存图片到相册")
+                Section(header: Text("原生能力 (window.DamengBox v1.1.0)")) {
+                    Text("• saveVideoToPhotos(url 或 { url, headers, referer, userAgent })")
+                    Text("• saveImageToPhotos(src 或 { source, headers })")
                     Text("• getClipboard() / copyText(text) — 剪贴板读写")
                     Text("• httpRequest(options) — 原生请求（无跨域限制）")
+                    Text("• getDeviceInfo() / supports(name)")
                     Text("• setOrientation('landscape'|'portrait'|'auto')")
                     Text("• toast(msg) / close()")
                 }

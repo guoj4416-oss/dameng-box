@@ -37,18 +37,32 @@ final class NativeBridge: NSObject, WKScriptMessageHandler {
         else p.reject(new Error(error || '操作失败'));
       };
 
-      window.DamengBox = {
-        version: '1.0.0',
+      const api = {
+        version: '1.1.0',
         isNativeBox: true,
+        supports: (name) => typeof api[name] === 'function',
+        getDeviceInfo: () => call('getDeviceInfo'),
         getClipboard: () => call('getClipboard'),
         copyText: (text) => call('copyText', { text: String(text || '') }),
         httpRequest: (options) => call('httpRequest', options || {}),
-        saveVideoToPhotos: (url) => call('saveVideoToPhotos', { url: String(url || '') }),
-        saveImageToPhotos: (urlOrBase64) => call('saveImageToPhotos', { source: String(urlOrBase64 || '') }),
+        saveVideoToPhotos: (input) => {
+          if (input && typeof input === 'object') {
+            return call('saveVideoToPhotos', input);
+          }
+          return call('saveVideoToPhotos', { url: String(input || '') });
+        },
+        saveImageToPhotos: (input) => {
+          if (input && typeof input === 'object') {
+            return call('saveImageToPhotos', input);
+          }
+          return call('saveImageToPhotos', { source: String(input || '') });
+        },
         setOrientation: (mode) => call('setOrientation', { mode: String(mode || 'portrait') }),
         toast: (message) => call('toast', { message: String(message || '') }),
         close: () => call('close')
       };
+
+      window.DamengBox = api;
     })();
     """
 
@@ -61,6 +75,16 @@ final class NativeBridge: NSObject, WKScriptMessageHandler {
         let payload = body["payload"] as? [String: Any] ?? [:]
 
         switch action {
+        case "getDeviceInfo":
+            let device = UIDevice.current
+            let info: [String: Any] = [
+                "platform": "iOS",
+                "systemVersion": device.systemVersion,
+                "model": device.model,
+                "boxVersion": Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.1.0"
+            ]
+            resolve(id: id, ok: true, data: info)
+
         case "getClipboard":
             let text = UIPasteboard.general.string ?? ""
             resolve(id: id, ok: true, data: text)
@@ -88,12 +112,10 @@ final class NativeBridge: NSObject, WKScriptMessageHandler {
             handleHttpRequest(id: id, payload: payload)
 
         case "saveVideoToPhotos":
-            let urlStr = payload["url"] as? String ?? ""
-            handleSaveVideo(id: id, urlString: urlStr)
+            handleSaveVideo(id: id, payload: payload)
 
         case "saveImageToPhotos":
-            let src = payload["source"] as? String ?? ""
-            handleSaveImage(id: id, source: src)
+            handleSaveImage(id: id, payload: payload)
 
         default:
             resolve(id: id, ok: false, error: "未知接口: \(action)")
@@ -106,7 +128,8 @@ final class NativeBridge: NSObject, WKScriptMessageHandler {
             return resolve(id: id, ok: false, error: "无效的 URL")
         }
 
-        var req = URLRequest(url: url, timeoutInterval: 30)
+        let timeout = payload["timeout"] as? Double ?? 30
+        var req = URLRequest(url: url, timeoutInterval: timeout)
         req.httpMethod = (payload["method"] as? String ?? "GET").uppercased()
 
         if let headers = payload["headers"] as? [String: String] {
@@ -129,13 +152,26 @@ final class NativeBridge: NSObject, WKScriptMessageHandler {
             if let error = error {
                 return self.resolve(id: id, ok: false, error: error.localizedDescription)
             }
-            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            let http = response as? HTTPURLResponse
+            let status = http?.statusCode ?? 0
             let text = data.flatMap { String(data: $0, encoding: .utf8) } ?? ""
-            self.resolve(id: id, ok: true, data: ["status": status, "body": text])
+            var respHeaders: [String: String] = [:]
+            if let all = http?.allHeaderFields {
+                for (k, v) in all {
+                    respHeaders["\(k)"] = "\(v)"
+                }
+            }
+            self.resolve(id: id, ok: true, data: [
+                "status": status,
+                "body": text,
+                "headers": respHeaders,
+                "finalUrl": http?.url?.absoluteString ?? urlStr
+            ])
         }.resume()
     }
 
-    private func handleSaveVideo(id: String, urlString: String) {
+    private func handleSaveVideo(id: String, payload: [String: Any]) {
+        let urlString = (payload["url"] as? String) ?? (payload["source"] as? String) ?? ""
         guard let url = URL(string: urlString) else {
             return resolve(id: id, ok: false, error: "无效的视频链接")
         }
@@ -144,16 +180,33 @@ final class NativeBridge: NSObject, WKScriptMessageHandler {
             guard granted else {
                 return self.resolve(id: id, ok: false, error: "请在系统设置中允许访问相册")
             }
-            var req = URLRequest(url: url, timeoutInterval: 120)
-            req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)", forHTTPHeaderField: "User-Agent")
 
-            URLSession.shared.downloadTask(with: req) { tempURL, _, error in
+            var req = URLRequest(url: url, timeoutInterval: 180)
+            req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1", forHTTPHeaderField: "User-Agent")
+
+            if let ua = payload["userAgent"] as? String, !ua.isEmpty {
+                req.setValue(ua, forHTTPHeaderField: "User-Agent")
+            }
+            if let referer = payload["referer"] as? String, !referer.isEmpty {
+                req.setValue(referer, forHTTPHeaderField: "Referer")
+            }
+            if let headers = payload["headers"] as? [String: String] {
+                for (k, v) in headers {
+                    req.setValue(v, forHTTPHeaderField: k)
+                }
+            }
+
+            URLSession.shared.downloadTask(with: req) { tempURL, response, error in
                 if let error = error {
                     return self.resolve(id: id, ok: false, error: "下载失败: \(error.localizedDescription)")
+                }
+                if let http = response as? HTTPURLResponse, http.statusCode >= 400 {
+                    return self.resolve(id: id, ok: false, error: "下载失败: HTTP \(http.statusCode)")
                 }
                 guard let tempURL = tempURL else {
                     return self.resolve(id: id, ok: false, error: "下载文件为空")
                 }
+
                 let localMP4 = FileManager.default.temporaryDirectory
                     .appendingPathComponent("dm-video-\(UUID().uuidString).mp4")
                 try? FileManager.default.removeItem(at: localMP4)
@@ -177,7 +230,8 @@ final class NativeBridge: NSObject, WKScriptMessageHandler {
         }
     }
 
-    private func handleSaveImage(id: String, source: String) {
+    private func handleSaveImage(id: String, payload: [String: Any]) {
+        let source = (payload["source"] as? String) ?? (payload["url"] as? String) ?? ""
         ensurePhotoPermission { granted in
             guard granted else {
                 return self.resolve(id: id, ok: false, error: "请在系统设置中允许访问相册")
@@ -197,7 +251,13 @@ final class NativeBridge: NSObject, WKScriptMessageHandler {
             guard let url = URL(string: source) else {
                 return self.resolve(id: id, ok: false, error: "无效的图片地址")
             }
-            URLSession.shared.dataTask(with: url) { data, _, error in
+            var req = URLRequest(url: url, timeoutInterval: 60)
+            if let headers = payload["headers"] as? [String: String] {
+                for (k, v) in headers {
+                    req.setValue(v, forHTTPHeaderField: k)
+                }
+            }
+            URLSession.shared.dataTask(with: req) { data, _, error in
                 if let error = error {
                     return self.resolve(id: id, ok: false, error: "图片下载失败: \(error.localizedDescription)")
                 }

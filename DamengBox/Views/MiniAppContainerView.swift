@@ -1,5 +1,6 @@
 import SwiftUI
 import WebKit
+import UIKit
 
 struct MiniAppContainerView: View {
     let app: MiniAppItem
@@ -85,6 +86,58 @@ struct MiniAppContainerView: View {
     }
 }
 
+final class WebViewCoordinator: NSObject, WKUIDelegate {
+    let bridge: NativeBridge
+
+    init(onClose: @escaping () -> Void, onToast: @escaping (String) -> Void) {
+        self.bridge = NativeBridge()
+        super.init()
+        self.bridge.onClose = onClose
+        self.bridge.onToast = onToast
+    }
+
+    private func topViewController() -> UIViewController? {
+        UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap { $0.windows }
+            .first(where: { $0.isKeyWindow })?
+            .rootViewController
+            .flatMap { root in
+                var top = root
+                while let presented = top.presentedViewController {
+                    top = presented
+                }
+                return top
+            }
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping () -> Void) {
+        guard let vc = topViewController() else { return completionHandler() }
+        let alert = UIAlertController(title: nil, message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "好", style: .default) { _ in completionHandler() })
+        vc.present(alert, animated: true)
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (Bool) -> Void) {
+        guard let vc = topViewController() else { return completionHandler(false) }
+        let alert = UIAlertController(title: nil, message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "取消", style: .cancel) { _ in completionHandler(false) })
+        alert.addAction(UIAlertAction(title: "确定", style: .default) { _ in completionHandler(true) })
+        vc.present(alert, animated: true)
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (String?) -> Void) {
+        guard let vc = topViewController() else { return completionHandler(nil) }
+        let alert = UIAlertController(title: nil, message: prompt, preferredStyle: .alert)
+        alert.addTextField { $0.text = defaultText }
+        alert.addAction(UIAlertAction(title: "取消", style: .cancel) { _ in completionHandler(nil) })
+        alert.addAction(UIAlertAction(title: "确定", style: .default) { _ in
+            completionHandler(alert.textFields?.first?.text)
+        })
+        vc.present(alert, animated: true)
+    }
+}
+
 private struct MiniAppWebView: UIViewRepresentable {
     let entryURL: URL
     let readAccessURL: URL
@@ -92,11 +145,8 @@ private struct MiniAppWebView: UIViewRepresentable {
     let onClose: () -> Void
     let onToast: (String) -> Void
 
-    func makeCoordinator() -> NativeBridge {
-        let bridge = NativeBridge()
-        bridge.onClose = onClose
-        bridge.onToast = onToast
-        return bridge
+    func makeCoordinator() -> WebViewCoordinator {
+        WebViewCoordinator(onClose: onClose, onToast: onToast)
     }
 
     func makeUIView(context: Context) -> WKWebView {
@@ -107,7 +157,7 @@ private struct MiniAppWebView: UIViewRepresentable {
             forMainFrameOnly: false
         )
         controller.addUserScript(script)
-        controller.add(context.coordinator, name: NativeBridge.handlerName)
+        controller.add(context.coordinator.bridge, name: NativeBridge.handlerName)
 
         let config = WKWebViewConfiguration()
         config.userContentController = controller
@@ -118,9 +168,10 @@ private struct MiniAppWebView: UIViewRepresentable {
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.isOpaque = false
         webView.backgroundColor = .black
+        webView.uiDelegate = context.coordinator
         webView.scrollView.bounces = !fullscreen
         webView.scrollView.contentInsetAdjustmentBehavior = fullscreen ? .never : .automatic
-        context.coordinator.webView = webView
+        context.coordinator.bridge.webView = webView
 
         webView.loadFileURL(entryURL, allowingReadAccessTo: readAccessURL)
         return webView
@@ -128,7 +179,7 @@ private struct MiniAppWebView: UIViewRepresentable {
 
     func updateUIView(_ uiView: WKWebView, context: Context) {}
 
-    static func dismantleUIView(_ uiView: WKWebView, coordinator: NativeBridge) {
+    static func dismantleUIView(_ uiView: WKWebView, coordinator: WebViewCoordinator) {
         uiView.configuration.userContentController.removeScriptMessageHandler(forName: NativeBridge.handlerName)
     }
 }

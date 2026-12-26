@@ -1,11 +1,20 @@
 import Foundation
 import ZIPFoundation
 
+struct PendingImport: Identifiable {
+    let id = UUID()
+    let tempZipURL: URL
+    let manifest: MiniAppManifest
+    let existingApp: MiniAppItem
+}
+
 final class MiniAppStore: ObservableObject {
     @Published var apps: [MiniAppItem] = []
+    @Published var hiddenBuiltInIds: Set<String> = []
     @Published var errorMessage: String?
 
     private let fm = FileManager.default
+    private let hiddenKey = "DamengBox.hiddenBuiltInIds"
 
     var userAppsDir: URL {
         let docs = fm.urls(for: .documentDirectory, in: .userDomainMask).first!
@@ -15,21 +24,25 @@ final class MiniAppStore: ObservableObject {
     }
 
     init() {
+        if let saved = UserDefaults.standard.array(forKey: hiddenKey) as? [String] {
+            hiddenBuiltInIds = Set(saved)
+        }
         reload()
     }
 
     func reload() {
         var result: [MiniAppItem] = []
 
-        // 1. Load built-in mini-apps from app bundle
+        // 1. Load built-in mini-apps (unless user hid them)
         if let builtInRoot = Bundle.main.url(forResource: "BuiltInApps", withExtension: nil) {
-            result.append(contentsOf: scanDirectory(builtInRoot, isBuiltIn: true))
+            let builtIns = scanDirectory(builtInRoot, isBuiltIn: true)
+            result.append(contentsOf: builtIns.filter { !hiddenBuiltInIds.contains($0.id) })
         }
 
-        // 2. Load user-imported mini-apps from Documents/MiniApps
+        // 2. Load ALL user-imported mini-apps from Documents/MiniApps (never drop existing items)
         let userItems = scanDirectory(userAppsDir, isBuiltIn: false)
         for item in userItems {
-            if let idx = result.firstIndex(where: { $0.id == item.id }) {
+            if let idx = result.firstIndex(where: { $0.id == item.id && $0.isBuiltIn }) {
                 result[idx] = item
             } else {
                 result.append(item)
@@ -39,7 +52,8 @@ final class MiniAppStore: ObservableObject {
         apps = result
     }
 
-    func importZip(from externalURL: URL) throws -> MiniAppItem {
+    /// Inspect a .zip and return either an imported MiniAppItem or a PendingImport if the same manifest.id already exists.
+    func importZip(from externalURL: URL, overwriteExistingId: String? = nil, forceKeepBoth: Bool = false) throws -> (item: MiniAppItem?, conflict: PendingImport?) {
         let accessing = externalURL.startAccessingSecurityScopedResource()
         defer {
             if accessing {
@@ -47,23 +61,19 @@ final class MiniAppStore: ObservableObject {
             }
         }
 
-        let tempZip = fm.temporaryDirectory.appendingPathComponent("import-\(UUID().uuidString).zip")
-        let tempExtract = fm.temporaryDirectory.appendingPathComponent("extract-\(UUID().uuidString)", isDirectory: true)
-        defer {
-            try? fm.removeItem(at: tempZip)
-            try? fm.removeItem(at: tempExtract)
-        }
+        let stagingDir = fm.temporaryDirectory.appendingPathComponent("dm-staging-\(UUID().uuidString)", isDirectory: true)
+        let tempZip = stagingDir.appendingPathComponent(externalURL.lastPathComponent)
+        let tempExtract = stagingDir.appendingPathComponent("extract", isDirectory: true)
 
-        try fm.copyItem(at: externalURL, to: tempZip)
         try fm.createDirectory(at: tempExtract, withIntermediateDirectories: true)
+        try fm.copyItem(at: externalURL, to: tempZip)
         try fm.unzipItem(at: tempZip, to: tempExtract)
 
-        // Locate app root (either root itself has manifest.json / index.html, or single nested folder)
         let appRoot = findAppRoot(in: tempExtract)
         let manifestURL = appRoot.appendingPathComponent("manifest.json")
         let fallbackName = externalURL.deletingPathExtension().lastPathComponent
 
-        let manifest: MiniAppManifest
+        var manifest: MiniAppManifest
         if fm.fileExists(atPath: manifestURL.path),
            let data = try? Data(contentsOf: manifestURL),
            let decoded = try? JSONDecoder().decode(MiniAppManifest.self, from: data) {
@@ -71,6 +81,7 @@ final class MiniAppStore: ObservableObject {
         } else {
             let entryFile = findEntryFile(in: appRoot)
             guard entryFile != nil else {
+                try? fm.removeItem(at: stagingDir)
                 throw NSError(
                     domain: "DamengBox",
                     code: 1,
@@ -78,7 +89,7 @@ final class MiniAppStore: ObservableObject {
                 )
             }
             manifest = MiniAppManifest(
-                id: sanitizeId(fallbackName),
+                id: uniqueId(from: fallbackName),
                 name: fallbackName,
                 icon: "🧩",
                 version: "1.0.0",
@@ -90,27 +101,99 @@ final class MiniAppStore: ObservableObject {
             )
         }
 
-        let safeId = sanitizeId(manifest.id)
-        let targetDir = userAppsDir.appendingPathComponent(safeId, isDirectory: true)
-        if fm.fileExists(atPath: targetDir.path) {
-            try fm.removeItem(at: targetDir)
-        }
-        try fm.copyItem(at: appRoot, to: targetDir)
+        let normalizedId = sanitizeId(manifest.id)
+        let existingUserApp = apps.first(where: { $0.id == normalizedId && !$0.isBuiltIn })
 
+        // If the same manifest.id already exists and user hasn't decided yet, ask instead of silently deleting!
+        if let existing = existingUserApp, overwriteExistingId == nil && !forceKeepBoth {
+            let persistentTemp = fm.temporaryDirectory.appendingPathComponent("dm-conflict-\(UUID().uuidString).zip")
+            try? fm.removeItem(at: persistentTemp)
+            try fm.copyItem(at: tempZip, to: persistentTemp)
+            try? fm.removeItem(at: stagingDir)
+            return (nil, PendingImport(tempZipURL: persistentTemp, manifest: manifest, existingApp: existing))
+        }
+
+        let finalId: String
+        let targetDir: URL
+
+        if let overwriteId = overwriteExistingId, let existing = apps.first(where: { $0.id == overwriteId && !$0.isBuiltIn }) {
+            // Safe atomic overwrite in place: keep old folder until copy succeeds!
+            finalId = existing.id
+            targetDir = existing.rootURL
+        } else if forceKeepBoth || existingUserApp != nil {
+            // Never overwrite: generate a brand-new unique folder & ID
+            finalId = uniqueId(from: normalizedId)
+            targetDir = userAppsDir.appendingPathComponent(finalId, isDirectory: true)
+            manifest.id = finalId
+        } else {
+            // Fresh install into its own unique folder
+            finalId = normalizedId
+            let candidate = userAppsDir.appendingPathComponent(finalId, isDirectory: true)
+            if fm.fileExists(atPath: candidate.path) {
+                let fresh = uniqueId(from: finalId)
+                manifest.id = fresh
+                targetDir = userAppsDir.appendingPathComponent(fresh, isDirectory: true)
+            } else {
+                targetDir = candidate
+            }
+        }
+
+        // Write updated manifest.json with the resolved unique id so future reloads match accurately
+        manifest.id = finalId
+        if manifest.entry == nil {
+            manifest.entry = findEntryFile(in: appRoot) ?? "index.html"
+        }
+        if let encoded = try? JSONEncoder().encode(manifest) {
+            try? encoded.write(to: appRoot.appendingPathComponent("manifest.json"))
+        }
+
+        // Atomic swap: copy to sibling temp, then replace target only after copy succeeds
+        let siblingNew = userAppsDir.appendingPathComponent(".tmp-\(UUID().uuidString)", isDirectory: true)
+        try fm.copyItem(at: appRoot, to: siblingNew)
+
+        if fm.fileExists(atPath: targetDir.path) {
+            let backup = userAppsDir.appendingPathComponent(".bak-\(UUID().uuidString)", isDirectory: true)
+            try fm.moveItem(at: targetDir, to: backup)
+            do {
+                try fm.moveItem(at: siblingNew, to: targetDir)
+                try? fm.removeItem(at: backup)
+            } catch {
+                // Rollback so old app data is never lost
+                try? fm.moveItem(at: backup, to: targetDir)
+                try? fm.removeItem(at: siblingNew)
+                try? fm.removeItem(at: stagingDir)
+                throw error
+            }
+        } else {
+            try fm.moveItem(at: siblingNew, to: targetDir)
+        }
+
+        try? fm.removeItem(at: stagingDir)
         reload()
-        guard let imported = apps.first(where: { $0.id == safeId }) else {
+
+        guard let imported = apps.first(where: { $0.id == finalId }) else {
             throw NSError(
                 domain: "DamengBox",
                 code: 2,
                 userInfo: [NSLocalizedDescriptionKey: "导入成功但未找到入口 HTML 文件"]
             )
         }
-        return imported
+        return (imported, nil)
     }
 
     func deleteApp(_ item: MiniAppItem) {
-        guard !item.isBuiltIn else { return }
-        try? fm.removeItem(at: item.rootURL)
+        if item.isBuiltIn {
+            hiddenBuiltInIds.insert(item.id)
+            UserDefaults.standard.set(Array(hiddenBuiltInIds), forKey: hiddenKey)
+        } else {
+            try? fm.removeItem(at: item.rootURL)
+        }
+        reload()
+    }
+
+    func restoreAllBuiltIns() {
+        hiddenBuiltInIds.removeAll()
+        UserDefaults.standard.removeObject(forKey: hiddenKey)
         reload()
     }
 
@@ -123,6 +206,7 @@ final class MiniAppStore: ObservableObject {
 
         var list: [MiniAppItem] = []
         for dir in entries.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
+            if dir.lastPathComponent.hasPrefix(".") { continue }
             let isDir = (try? dir.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
             guard isDir else { continue }
             if let item = loadAppItem(from: dir, isBuiltIn: isBuiltIn) {
@@ -192,9 +276,20 @@ final class MiniAppStore: ObservableObject {
     }
 
     private func sanitizeId(_ raw: String) -> String {
-        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_"))
-        let cleaned = raw.unicodeScalars.map { allowed.contains($0) ? Character($0) : "-" }
-        let str = String(cleaned).trimmingCharacters(in: CharacterSet(charactersIn: "-"))
-        return str.isEmpty ? "app-\(Int(Date().timeIntervalSince1970))" : str.lowercased()
+        let asciiAllowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_")
+        let cleaned = raw.unicodeScalars.map { asciiAllowed.contains($0) ? Character($0) : "-" }
+        let collapsed = String(cleaned)
+            .replacingOccurrences(of: "-+", with: "-", options: .regularExpression)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "-"))
+        if collapsed.isEmpty {
+            return "app-\(abs(raw.hashValue))"
+        }
+        return collapsed.lowercased()
+    }
+
+    private func uniqueId(from base: String) -> String {
+        let prefix = sanitizeId(base)
+        let suffix = String(UUID().uuidString.prefix(6)).lowercased()
+        return "\(prefix)-\(suffix)"
     }
 }
