@@ -1,0 +1,11 @@
+{
+  "id": "watermark-remover",
+  "name": "视频去水印",
+  "icon": "🎬",
+  "version": "1.0.0",
+  "orientation": "portrait",
+  "fullscreen": false,
+  "category": "工具",
+  "entry": "index.html",
+  "description": "自动读剪贴板、预览无水印视频、一键保存到系统相册"
+}

@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>横屏闪避</title>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #070b14;
+      touch-action: none;
+      user-select: none;
+      font-family: -apple-system, BlinkMacSystemFont, sans-serif;
+    }
+    canvas { display: block; width: 100%; height: 100%; }
+    .hud {
+      position: fixed;
+      top: 12px;
+      left: 18px;
+      color: #e5edff;
+      font-size: 16px;
+      font-weight: 700;
+      pointer-events: none;
+    }
+    .overlay {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      background: rgba(7, 11, 20, 0.72);
+      color: #fff;
+      gap: 14px;
+    }
+    .hidden { display: none; }
+    button {
+      background: #3b82f6;
+      color: #fff;
+      border: none;
+      padding: 12px 28px;
+      border-radius: 12px;
+      font-size: 16px;
+      font-weight: 700;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="c"></canvas>
+  <div class="hud" id="hud">得分: 0</div>
+  <div class="overlay" id="overlay">
+    <div style="font-size:26px;font-weight:800;">横屏闪避示例</div>
+    <div id="msg" style="color:#94a3b8;font-size:14px;">手指上下拖动飞船，躲避迎面而来的陨石</div>
+    <button id="startBtn">开始游戏</button>
+  </div>
+  <script>
+    const canvas = document.getElementById('c');
+    const ctx = canvas.getContext('2d');
+    const hud = document.getElementById('hud');
+    const overlay = document.getElementById('overlay');
+    const msg = document.getElementById('msg');
+    const startBtn = document.getElementById('startBtn');
+
+    let w = 0, h = 0, running = false, score = 0, spawnTimer = 0;
+    const player = { x: 90, y: 150, r: 16 };
+    let meteors = [];
+    const stars = Array.from({ length: 50 }, () => ({ x: Math.random(), y: Math.random(), s: 0.5 + Math.random() * 1.5 }));
+
+    function resize() {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      w = window.innerWidth;
+      h = window.innerHeight;
+      canvas.width = w * dpr;
+      canvas.height = h * dpr;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      player.y = Math.min(Math.max(player.y, 24), h - 24);
+    }
+    window.addEventListener('resize', resize);
+    resize();
+
+    function setPointer(clientY) {
+      player.y = Math.min(Math.max(clientY, 24), h - 24);
+    }
+    window.addEventListener('touchmove', (e) => {
+      if (e.touches[0]) setPointer(e.touches[0].clientY);
+    }, { passive: true });
+    window.addEventListener('mousemove', (e) => {
+      if (e.buttons) setPointer(e.clientY);
+    });
+
+    function start() {
+      score = 0;
+      meteors = [];
+      spawnTimer = 0;
+      player.y = h / 2;
+      running = true;
+      overlay.classList.add('hidden');
+    }
+    startBtn.addEventListener('click', start);
+
+    function loop() {
+      ctx.fillStyle = '#070b14';
+      ctx.fillRect(0, 0, w, h);
+
+      ctx.fillStyle = 'rgba(255,255,255,0.45)';
+      for (const s of stars) {
+        s.x -= 0.0018 * s.s;
+        if (s.x < 0) s.x = 1;
+        ctx.fillRect(s.x * w, s.y * h, s.s * 1.5, s.s * 1.5);
+      }
+
+      if (running) {
+        score += 1;
+        hud.textContent = '得分: ' + Math.floor(score / 10);
+        spawnTimer++;
+        if (spawnTimer > Math.max(18, 42 - Math.floor(score / 300))) {
+          spawnTimer = 0;
+          const r = 12 + Math.random() * 20;
+          meteors.push({ x: w + r, y: r + Math.random() * (h - r * 2), r, v: 4.2 + Math.random() * 3.5 + score / 2000 });
+        }
+
+        for (let i = meteors.length - 1; i >= 0; i--) {
+          const m = meteors[i];
+          m.x -= m.v;
+          ctx.fillStyle = '#f97316';
+          ctx.beginPath();
+          ctx.arc(m.x, m.y, m.r, 0, Math.PI * 2);
+          ctx.fill();
+
+          const dx = m.x - player.x;
+          const dy = m.y - player.y;
+          if (dx * dx + dy * dy < (m.r + player.r - 4) * (m.r + player.r - 4)) {
+            running = false;
+            msg.textContent = '最终得分：' + Math.floor(score / 10) + '，点击再来一局';
+            startBtn.textContent = '再来一局';
+            overlay.classList.remove('hidden');
+          }
+          if (m.x < -m.r * 2) meteors.splice(i, 1);
+        }
+      }
+
+      // Draw ship
+      ctx.fillStyle = '#38bdf8';
+      ctx.beginPath();
+      ctx.moveTo(player.x + 22, player.y);
+      ctx.lineTo(player.x - 16, player.y - 14);
+      ctx.lineTo(player.x - 10, player.y);
+      ctx.lineTo(player.x - 16, player.y + 14);
+      ctx.closePath();
+      ctx.fill();
+
+      requestAnimationFrame(loop);
+    }
+    requestAnimationFrame(loop);
+  </script>
+</body>
+</html>

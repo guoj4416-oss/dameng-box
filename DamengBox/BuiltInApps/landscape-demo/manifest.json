@@ -1,0 +1,11 @@
+{
+  "id": "landscape-demo",
+  "name": "横屏闪避",
+  "icon": "🎮",
+  "version": "1.0.0",
+  "orientation": "landscape",
+  "fullscreen": true,
+  "category": "游戏",
+  "entry": "index.html",
+  "description": "横屏全屏 60 帧小游戏示例（拖动飞船躲避陨石）"
+}
