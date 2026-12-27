@@ -13,6 +13,8 @@ struct SettingsView: View {
 
     @State private var showFolderPicker = false
     @State private var showImportPicker = false
+    @State private var showShareSheet = false
+    @State private var shareItems: [Any] = []
     @State private var pendingRestore: BackupFileItem?
     @State private var pendingRestoreURL: URL?
     @State private var alertMessage: String?
@@ -29,13 +31,18 @@ struct SettingsView: View {
                 }
 
                 Section(header: Text("备份文件夹"),
-                        footer: Text("建议选 iCloud 云盘或「文件」里的其它文件夹；不要选「我的 iPhone → 大梦软件盒」里的目录（那属于 App 沙盒，卸载会一起删）。")) {
+                        footer: Text("建议选 iCloud 云盘或「文件」里的其它文件夹；不要选「我的 iPhone → 大梦软件盒」里的目录（那属于 App 沙盒，卸载会一起删）。如果选择器打不开或选不了（常见于换签名后），可用下面的「导出备份到「文件」…」或手动把 zip 放进「文件 → 我的 iPhone → 大梦软件盒 → Backups」。")) {
                     HStack {
                         Text("当前位置")
                         Spacer()
                         Text(backupManager.folderDisplayName)
                             .foregroundColor(.secondary)
                             .lineLimit(1)
+                    }
+                    if backupManager.bookmarkInvalid {
+                        Text("备份文件夹授权已失效（重装/换签名后常见）：请点下方重新选择，或把备份 zip 放进「文件 → 我的 iPhone → 大梦软件盒 → Backups」后点「刷新」。")
+                            .font(.footnote)
+                            .foregroundColor(.orange)
                     }
                     Button("选择备份文件夹…") {
                         showFolderPicker = true
@@ -76,6 +83,13 @@ struct SettingsView: View {
                         Task { await backupManager.createBackup(apps: store.apps, mode: "full") }
                     }
                     .disabled(backupManager.isBusy)
+                    Menu {
+                        Button("仅数据（存档 + 设置）") { exportBackup(mode: "data") }
+                        Button("完整（含小程序文件）") { exportBackup(mode: "full") }
+                    } label: {
+                        Label("导出备份到「文件」…（分享面板）", systemImage: "square.and.arrow.up")
+                    }
+                    .disabled(backupManager.isBusy)
                 }
 
                 if backupManager.isBusy || backupManager.statusText != nil || backupManager.errorText != nil {
@@ -100,7 +114,7 @@ struct SettingsView: View {
                     Button("刷新") { backupManager.refreshBackups() }
                         .font(.caption)
                         .buttonStyle(.borderless)
-                }, footer: Text("换签名/卸载前请先备份，并确认备份文件夹在 iCloud 云盘或「文件」里。重装盒子后在设置里重新「选择备份文件夹」指向同一个文件夹，再点这里的备份恢复；恢复后请完全退出盒子再重开。")) {
+                }, footer: Text("换签名/卸载前请先备份，并确认备份文件夹在 iCloud 云盘或「文件」里。重装盒子后在设置里重新「选择备份文件夹」指向同一个文件夹，再点这里的备份恢复；恢复后请完全退出盒子再重开。\n如果选不了文件：把备份 zip 用「文件」App 拷到「我的 iPhone → 大梦软件盒 → Backups」后点右上「刷新」，或直接点列表里的备份。")) {
                     Button("从文件选择备份（.zip）…") {
                         showImportPicker = true
                     }
@@ -159,17 +173,24 @@ struct SettingsView: View {
                     }
                 )
             }
-            .fileImporter(
-                isPresented: $showImportPicker,
-                allowedContentTypes: [.zip],
-                allowsMultipleSelection: false
-            ) { result in
-                switch result {
-                case .success(let urls):
-                    pendingRestoreURL = urls.first
-                case .failure(let error):
-                    alertMessage = "选择备份失败：\(error.localizedDescription)"
-                }
+            .sheet(isPresented: $showImportPicker) {
+                FilePickerView(
+                    onPick: { url in
+                        showImportPicker = false
+                        // Let the picker sheet finish dismissing before showing the confirmation dialog.
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                            pendingRestoreURL = url
+                        }
+                    },
+                    onCancel: {
+                        showImportPicker = false
+                    }
+                )
+            }
+            .sheet(isPresented: $showShareSheet, onDismiss: {
+                cleanupShareItems()
+            }) {
+                ShareSheetView(items: shareItems)
             }
             .confirmationDialog(
                 pendingRestore.map { "从「\($0.fileName)」恢复？" } ?? "从所选文件恢复？",
@@ -180,14 +201,24 @@ struct SettingsView: View {
                 titleVisibility: .visible
             ) {
                 Button("恢复（合并到现有应用）") {
+                    let fromPicker = (pendingRestore == nil)
                     let url = pendingRestore?.url ?? pendingRestoreURL
                     pendingRestore = nil
                     pendingRestoreURL = nil
                     if let url = url {
-                        Task { await backupManager.restore(from: url, into: store) }
+                        Task {
+                            await backupManager.restore(from: url, into: store)
+                            // The file picker copies the chosen file into the app's temp dir; clean it up.
+                            if fromPicker {
+                                try? FileManager.default.removeItem(at: url)
+                            }
+                        }
                     }
                 }
                 Button("取消", role: .cancel) {
+                    if let url = pendingRestoreURL, url.path.contains(FileManager.default.temporaryDirectory.path) {
+                        try? FileManager.default.removeItem(at: url)
+                    }
                     pendingRestore = nil
                     pendingRestoreURL = nil
                 }
@@ -203,6 +234,24 @@ struct SettingsView: View {
                 Text(alertMessage ?? "")
             }
         }
+    }
+
+    private func exportBackup(mode: String) {
+        Task {
+            if let url = await backupManager.createBackup(apps: store.apps, mode: mode, forExport: true) {
+                shareItems = [url]
+                showShareSheet = true
+            }
+        }
+    }
+
+    private func cleanupShareItems() {
+        for item in shareItems {
+            if let url = item as? URL {
+                try? FileManager.default.removeItem(at: url)
+            }
+        }
+        shareItems = []
     }
 }
 

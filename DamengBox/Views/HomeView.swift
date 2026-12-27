@@ -1,6 +1,7 @@
 import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
+import ZIPFoundation
 
 struct HomeView: View {
     @StateObject private var store = MiniAppStore()
@@ -214,12 +215,19 @@ struct HomeView: View {
                     }
                 }
             }
-            .fileImporter(
-                isPresented: $showImporter,
-                allowedContentTypes: [.zip],
-                allowsMultipleSelection: false
-            ) { result in
-                handleImport(result)
+            .sheet(isPresented: $showImporter) {
+                FilePickerView(
+                    onPick: { url in
+                        showImporter = false
+                        // Let the picker sheet finish dismissing before showing alerts/dialogs.
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                            handleIncomingZip(url)
+                        }
+                    },
+                    onCancel: {
+                        showImporter = false
+                    }
+                )
             }
             .fullScreenCover(item: $activeApp) { app in
                 MiniAppContainerView(app: app) {
@@ -297,7 +305,11 @@ struct HomeView: View {
             storeManager.refreshRows()
         }
         .onOpenURL { url in
-            handleDeepLink(url)
+            if url.isFileURL {
+                handleIncomingZip(url)
+            } else {
+                handleDeepLink(url)
+            }
         }
     }
 
@@ -317,22 +329,57 @@ struct HomeView: View {
         }
     }
 
-    private func handleImport(_ result: Result<[URL], Error>) {
-        switch result {
-        case .success(let urls):
-            guard let url = urls.first else { return }
-            do {
-                let outcome = try store.importZip(from: url)
-                if let conflict = outcome.conflict {
-                    pendingImport = conflict
-                } else if let imported = outcome.item {
-                    alertMessage = "已成功导入「\(imported.name)」（\(imported.orientationLabel)）"
-                }
-            } catch {
-                alertMessage = "导入失败：\(error.localizedDescription)"
+    /// True when the zip at `url` is a DamengBox backup archive (contains backup.json).
+    private func isBackupArchive(_ url: URL) -> Bool {
+        guard let archive = try? Archive(url: url, accessMode: .read) else { return false }
+        for entry in archive {
+            if entry.path == "backup.json" || entry.path.hasSuffix("/backup.json") {
+                return true
             }
-        case .failure(let error):
-            alertMessage = "选择文件失败：\(error.localizedDescription)"
+        }
+        return false
+    }
+
+    /// Handles a zip coming from the in-app file picker or from another app ("用大梦软件盒打开").
+    /// Decides automatically whether it is a backup archive or a mini-app package.
+    private func handleIncomingZip(_ url: URL) {
+        let fm = FileManager.default
+        let temp = fm.temporaryDirectory.appendingPathComponent("dm-incoming-\(UUID().uuidString).zip")
+        let scoped = url.startAccessingSecurityScopedResource()
+        do {
+            try? fm.removeItem(at: temp)
+            try fm.copyItem(at: url, to: temp)
+            if scoped { url.stopAccessingSecurityScopedResource() }
+            // Clean up the copy dropped into Documents/Inbox by the system.
+            if url.path.contains("/Inbox/") {
+                try? fm.removeItem(at: url)
+            }
+        } catch {
+            if scoped { url.stopAccessingSecurityScopedResource() }
+            alertMessage = "读取文件失败：\(error.localizedDescription)"
+            return
+        }
+
+        if isBackupArchive(temp) {
+            Task {
+                await backupManager.restore(from: temp, into: store)
+                try? fm.removeItem(at: temp)
+                alertMessage = backupManager.errorText ?? backupManager.statusText ?? "恢复完成"
+            }
+            return
+        }
+
+        do {
+            let outcome = try store.importZip(from: temp)
+            try? fm.removeItem(at: temp)
+            if let conflict = outcome.conflict {
+                pendingImport = conflict
+            } else if let imported = outcome.item {
+                alertMessage = "已成功导入「\(imported.name)」（\(imported.orientationLabel)）"
+            }
+        } catch {
+            try? fm.removeItem(at: temp)
+            alertMessage = "导入失败：\(error.localizedDescription)"
         }
     }
 
@@ -372,7 +419,7 @@ private struct GuideSheetView: View {
         NavigationView {
             Form {
                 Section(header: Text("如何添加 / 管理多个小程序")) {
-                    Text("1. 点首页右上角 + 导入任意 .zip 小程序或小游戏。")
+                    Text("1. 点首页右上角 + 导入任意 .zip 小程序或小游戏；也可以在系统「文件」App 里长按 zip → 共享 → 大梦软件盒（v1.6.2+）直接导入。")
                     Text("2. 遇到相同 ID 会弹窗让你选择「覆盖更新」还是「保留两个」，绝不会偷偷删掉旧软件。")
                     Text("3. 点右上角「管理」可显示红色删除按钮，随时手动删除或隐藏。")
                     Text("4. 点右上角购物袋图标进入「大梦商店」：填好 catalog.json 地址后，可安装未装的小程序、更新已装的版本；首页「商店」按钮带红点即表示有更新。")
@@ -396,7 +443,8 @@ private struct GuideSheetView: View {
                 Section(header: Text("设置 / 备份 / 桌面（v1.6.0+）")) {
                     Text("• 首页左上齿轮进入「设置」：三指返回开关、备份文件夹选择（可存 iCloud/文件）、自动备份间隔（关闭/每天/每2天/每3天）、立即备份/恢复备份。")
                     Text("• 备份内容：已装小程序（完整模式）、原生 storage（MiniAppData）、各小程序 localStorage 快照、盒子设置；下载缓存 .cache 不打包；最多保留最近 5 份。")
-                    Text("• 换签名/卸载前请先「立即备份」并确认备份文件夹在 iCloud 云盘或「文件」里；重装后重新选择该文件夹即可恢复。")
+                    Text("• 换签名/卸载前请先「立即备份（完整）」，再用「导出备份到「文件」…（分享面板）」把 zip 存进 iCloud 云盘或「文件」；重装后可在「文件」里长按 zip → 共享 → 大梦软件盒直接恢复，或把 zip 放进「我的 iPhone → 大梦软件盒 → Backups」后点设置里的「刷新」。")
+                    Text("• 自签/重签版 App 里系统文件夹选择器可能不可用，属系统限制；zip 导入已改用可兼容的复制模式，并支持「文件」App 共享打开。")
                     Text("• 长按首页小程序 →「添加到主屏幕（快捷指令）」可按提示生成桌面独立图标（damengbox://open?id=...）。")
                 }
                 .font(.footnote)

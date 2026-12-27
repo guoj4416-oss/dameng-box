@@ -39,6 +39,9 @@ final class BackupManager: ObservableObject {
     @Published var backups: [BackupFileItem] = []
     @Published var folderDisplayName: String = ""
     @Published var lastBackupDate: Date?
+    /// True when a backup folder was chosen earlier but its bookmark can no longer be resolved
+    /// (common after re-installing / re-signing the app). UI should ask the user to pick it again.
+    @Published var bookmarkInvalid = false
 
     static let backupPrefix = "DamengBoxBackup-"
     static let maxBackupsToKeep = 5
@@ -57,19 +60,30 @@ final class BackupManager: ObservableObject {
         return dir
     }
 
+    /// Resolve the previously chosen external folder. Returns nil if no bookmark or if the
+    /// bookmark can no longer be resolved / the folder is not listable (e.g. after re-signing).
+    private func resolveExternalFolder() -> (url: URL, scoped: Bool)? {
+        guard let bookmark = AppSettings.backupFolderBookmark else { return nil }
+        var stale = false
+        guard let url = try? URL(
+            resolvingBookmarkData: bookmark,
+            options: [],
+            relativeTo: nil,
+            bookmarkDataIsStale: &stale
+        ) else { return nil }
+        let started = url.startAccessingSecurityScopedResource()
+        let listable = (try? FileManager.default.contentsOfDirectory(atPath: url.path)) != nil
+        guard listable else {
+            if started { url.stopAccessingSecurityScopedResource() }
+            return nil
+        }
+        return (url, started)
+    }
+
     /// Resolve the chosen external folder bookmark (if any), falling back to the sandbox Backups dir.
     func resolvedBackupDirectory() -> (url: URL, scoped: Bool) {
-        if let bookmark = AppSettings.backupFolderBookmark {
-            var stale = false
-            if let url = try? URL(
-                resolvingBookmarkData: bookmark,
-                options: [],
-                relativeTo: nil,
-                bookmarkDataIsStale: &stale
-            ) {
-                let started = url.startAccessingSecurityScopedResource()
-                return (url, started)
-            }
+        if let ext = resolveExternalFolder() {
+            return (ext.url, ext.scoped)
         }
         return (sandboxBackupDir, false)
     }
@@ -102,23 +116,45 @@ final class BackupManager: ObservableObject {
     }
 
     func refreshBackups() {
-        let resolved = resolvedBackupDirectory()
-        defer { if resolved.scoped { resolved.url.stopAccessingSecurityScopedResource() } }
+        let fm = FileManager.default
+        var list: [BackupFileItem] = []
+        var seen = Set<String>()
+        var scopedURL: URL?
+        if AppSettings.backupFolderBookmark != nil {
+            if let ext = resolveExternalFolder() {
+                bookmarkInvalid = false
+                if ext.scoped { scopedURL = ext.url }
+                collectBackups(in: ext.url, into: &list, seen: &seen)
+            } else {
+                bookmarkInvalid = true
+            }
+        } else {
+            bookmarkInvalid = false
+        }
+        // Always include the sandbox Backups folder so a zip copied there via the Files app still shows up.
+        collectBackups(in: sandboxBackupDir, into: &list, seen: &seen)
+        if let scopedURL = scopedURL {
+            scopedURL.stopAccessingSecurityScopedResource()
+        }
+        backups = list.sorted { $0.createdAt > $1.createdAt }
+    }
+
+    private func collectBackups(in dir: URL, into list: inout [BackupFileItem], seen: inout Set<String>) {
         let fm = FileManager.default
         let urls = (try? fm.contentsOfDirectory(
-            at: resolved.url,
+            at: dir,
             includingPropertiesForKeys: [.fileSizeKey, .contentModificationDateKey]
         )) ?? []
-        var list: [BackupFileItem] = []
         for u in urls {
             let name = u.lastPathComponent
             guard name.hasPrefix(Self.backupPrefix), u.pathExtension.lowercased() == "zip" else { continue }
+            guard !seen.contains(u.path) else { continue }
+            seen.insert(u.path)
             let size = Int64((try? u.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
             let date = (try? u.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? Date()
             let mode = name.contains("-full") ? "full" : "data"
             list.append(BackupFileItem(url: u, fileName: name, createdAt: date, size: size, mode: mode))
         }
-        backups = list.sorted { $0.createdAt > $1.createdAt }
     }
 
     // MARK: - Create backup
@@ -142,18 +178,24 @@ final class BackupManager: ObservableObject {
         await createBackup(apps: apps, mode: mode)
     }
 
-    func createBackup(apps: [MiniAppItem], mode: String) async {
-        if isBusy { return }
+    /// Create a backup zip. When `forExport` is true the zip is kept in the temp directory and returned
+    /// (for the share sheet), instead of being copied into the backup folder.
+    @discardableResult
+    func createBackup(apps: [MiniAppItem], mode: String, forExport: Bool = false) async -> URL? {
+        if isBusy { return nil }
         isBusy = true
         errorText = nil
-        statusText = "正在备份（\(mode == "full" ? "完整" : "仅数据")）…"
+        statusText = forExport ? "正在打包备份…" : "正在备份（\(mode == "full" ? "完整" : "仅数据")）…"
 
         let fm = FileManager.default
         let staging = fm.temporaryDirectory.appendingPathComponent("dm-backup-stage-\(UUID().uuidString)", isDirectory: true)
         let zipURL = fm.temporaryDirectory.appendingPathComponent("\(Self.backupPrefix)\(Self.timestamp())-\(mode).zip")
+        var exportedURL: URL?
         defer {
             try? fm.removeItem(at: staging)
-            try? fm.removeItem(at: zipURL)
+            if exportedURL == nil {
+                try? fm.removeItem(at: zipURL)
+            }
             isBusy = false
         }
 
@@ -238,6 +280,12 @@ final class BackupManager: ObservableObject {
             try? fm.removeItem(at: zipURL)
             try fm.zipItem(at: staging, to: zipURL, shouldKeepParent: false)
 
+            if forExport {
+                exportedURL = zipURL
+                statusText = "备份已打包，可在分享面板里存到「文件」或 iCloud 云盘"
+                return zipURL
+            }
+
             // 7. Copy into target backup directory
             let dest = resolvedBackupDirectory()
             defer { if dest.scoped { dest.url.stopAccessingSecurityScopedResource() } }
@@ -258,9 +306,11 @@ final class BackupManager: ObservableObject {
             lastBackupDate = AppSettings.lastBackupAt
             refreshBackups()
             statusText = "备份完成：\(zipURL.lastPathComponent)"
+            return nil
         } catch {
             errorText = "备份失败：\(error.localizedDescription)"
             statusText = nil
+            return nil
         }
     }
 
