@@ -6,6 +6,7 @@ struct MiniAppManifest: Codable {
     var icon: String?
     var iconFile: String?
     var version: String?
+    var versionCode: Int?
     var orientation: String?
     var entry: String?
     var description: String?
@@ -21,6 +22,7 @@ struct MiniAppItem: Identifiable, Equatable {
     let icon: String
     let iconFile: String?
     let version: String
+    let versionCode: Int?
     let orientation: String // "portrait" | "landscape" | "auto"
     let entryURL: URL
     let rootURL: URL

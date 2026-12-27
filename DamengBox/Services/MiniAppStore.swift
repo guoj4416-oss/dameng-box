@@ -265,6 +265,7 @@ final class MiniAppStore: ObservableObject {
             icon: manifest?.icon ?? (isLandscape ? "🎮" : "🧰"),
             iconFile: iconFilePath,
             version: manifest?.version ?? "1.0.0",
+            versionCode: manifest?.versionCode,
             orientation: orientation,
             entryURL: entryURL,
             rootURL: dir,

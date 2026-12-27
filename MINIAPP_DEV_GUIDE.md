@@ -58,6 +58,7 @@ my-app.zip
 | `icon` | string | 可选 | Emoji 图标（如 `🎬`、`🎮`、`🧰`）；当 `iconFile` 有效时作为旧外壳回退 |
 | `iconFile` | string | 可选 | v1.4.0+，小程序包内自定义图片图标文件名（如 `icon.png`，支持 png/jpg/jpeg/webp），优先于 `icon` 显示在首页宫格 |
 | `version` | string | 可选 | 版本号，默认 `"1.0.0"` |
+| `versionCode` | int | 可选 | v1.5.0+，整数版本号（每发一版 +1）；大梦商店更新比对优先用它，避免 `1.10.0` 与 `1.9.0` 字符串比较出错 |
 | `orientation` | string | 可选 | `"portrait"`（竖屏，默认）/ `"landscape"`（横屏）/ `"auto"`（自适应） |
 | `fullscreen` | boolean | 可选 | `true` 隐藏状态栏与安全区留白（横屏游戏默认 `true`） |
 | `showCloseButton` | boolean | 可选 | `false` 隐藏右上角系统悬浮 `✕` 按钮（默认 `true`）；隐藏后页面需自定义返回按钮调用 `window.DamengBox.close()`；用户随时可**三指轻点屏幕**呼出安全返回菜单 |

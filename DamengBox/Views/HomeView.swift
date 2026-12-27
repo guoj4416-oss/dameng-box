@@ -4,9 +4,11 @@ import UniformTypeIdentifiers
 
 struct HomeView: View {
     @StateObject private var store = MiniAppStore()
+    @StateObject private var storeManager = StoreManager()
     @State private var activeApp: MiniAppItem?
     @State private var showImporter = false
     @State private var showGuide = false
+    @State private var showStore = false
     @State private var isManaging = false
     @State private var searchText = ""
     @State private var alertMessage: String?
@@ -46,6 +48,22 @@ struct HomeView: View {
                              : "支持同时导入无限个 .zip 小程序或横屏游戏；更新大梦软件盒时请直接覆盖安装，不会丢失任何数据。")
                             .font(.footnote)
                             .foregroundColor(.secondary)
+
+                        if storeManager.updateCount > 0 {
+                            Button {
+                                showStore = true
+                            } label: {
+                                HStack(spacing: 6) {
+                                    Image(systemName: "arrow.down.circle.fill")
+                                    Text("商店有 \(storeManager.updateCount) 个应用可更新，点此查看")
+                                    Spacer()
+                                }
+                                .font(.footnote.weight(.semibold))
+                                .foregroundColor(.blue)
+                            }
+                            .buttonStyle(.plain)
+                            .padding(.top, 2)
+                        }
 
                         if isManaging && !store.hiddenBuiltInIds.isEmpty {
                             Button("恢复隐藏的内置示例") {
@@ -152,6 +170,24 @@ struct HomeView: View {
                 }
                 ToolbarItemGroup(placement: .navigationBarTrailing) {
                     Button {
+                        showStore = true
+                    } label: {
+                        ZStack(alignment: .topTrailing) {
+                            Image(systemName: "bag")
+                            if storeManager.updateCount > 0 {
+                                Text("\(min(storeManager.updateCount, 99))")
+                                    .font(.system(size: 9, weight: .bold))
+                                    .foregroundColor(.white)
+                                    .padding(.horizontal, 4)
+                                    .padding(.vertical, 1)
+                                    .background(Color.red)
+                                    .clipShape(Capsule())
+                                    .offset(x: 9, y: -8)
+                            }
+                        }
+                    }
+                    .accessibilityLabel("大梦商店")
+                    Button {
                         withAnimation { isManaging.toggle() }
                     } label: {
                         Text(isManaging ? "完成" : "管理")
@@ -178,6 +214,9 @@ struct HomeView: View {
             }
             .sheet(isPresented: $showGuide) {
                 GuideSheetView()
+            }
+            .sheet(isPresented: $showStore) {
+                StoreView(manager: storeManager, store: store)
             }
             .confirmationDialog(
                 pendingDelete.map { $0.isBuiltIn ? "确定隐藏「\($0.name)」吗？" : "确定删除「\($0.name)」吗？" } ?? "",
@@ -229,6 +268,13 @@ struct HomeView: View {
             }
         }
         .navigationViewStyle(.stack)
+        .task {
+            storeManager.attach(store)
+            await storeManager.silentAutoCheckIfNeeded()
+        }
+        .onChange(of: store.apps) { _ in
+            storeManager.refreshRows()
+        }
     }
 
     private func handleImport(_ result: Result<[URL], Error>) {
@@ -289,6 +335,7 @@ private struct GuideSheetView: View {
                     Text("1. 点首页右上角 + 导入任意 .zip 小程序或小游戏。")
                     Text("2. 遇到相同 ID 会弹窗让你选择「覆盖更新」还是「保留两个」，绝不会偷偷删掉旧软件。")
                     Text("3. 点右上角「管理」可显示红色删除按钮，随时手动删除或隐藏。")
+                    Text("4. 点右上角购物袋图标进入「大梦商店」：填好 catalog.json 地址后，可安装未装的小程序、更新已装的版本；首页「商店」按钮带红点即表示有更新。")
                 }
                 .font(.subheadline)
 
@@ -306,7 +353,7 @@ private struct GuideSheetView: View {
                     .font(.system(.caption, design: .monospaced))
                 }
 
-                Section(header: Text("原生能力 (window.DamengBox v1.3.0)")) {
+                Section(header: Text("原生能力 (window.DamengBox v1.5.0)")) {
                     Text("• 通用网络加速：连接复用、智能 Referer/UA、分片并发下载、本地缓存，所有小程序自动生效")
                     Text("• downloadFile(url 或 { url, referer, userAgent, headers }) — 下载并落盘，返回 file:// 路径")
                     Text("• onDownloadProgress(cb) / clearCache() — 下载进度与缓存清理")

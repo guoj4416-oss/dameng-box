@@ -93,7 +93,7 @@ final class NativeBridge: NSObject, WKScriptMessageHandler {
       };
 
       const api = {
-        version: '1.3.0',
+        version: '1.5.0',
         isNativeBox: true,
         supports: (name) => typeof api[name] === 'function',
         getDeviceInfo: () => call('getDeviceInfo'),
@@ -146,7 +146,7 @@ final class NativeBridge: NSObject, WKScriptMessageHandler {
                 "platform": "iOS",
                 "systemVersion": device.systemVersion,
                 "model": device.model,
-                "boxVersion": Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.3.0"
+                "boxVersion": Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.5.0"
             ]
             resolve(id: id, ok: true, data: info)
 
