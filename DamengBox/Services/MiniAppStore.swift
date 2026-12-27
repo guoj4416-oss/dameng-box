@@ -169,6 +169,7 @@ final class MiniAppStore: ObservableObject {
         }
 
         try? fm.removeItem(at: stagingDir)
+        MiniAppWebViewPool.shared.evict(finalId)
         reload()
 
         guard let imported = apps.first(where: { $0.id == finalId }) else {
@@ -232,10 +233,25 @@ final class MiniAppStore: ObservableObject {
         let orientation = (manifest?.orientation ?? "portrait").lowercased()
         let isLandscape = orientation == "landscape"
 
+        // Optional custom image icon inside the mini-app bundle (e.g. "icon.png").
+        var iconFilePath: String? = nil
+        if let name = manifest?.iconFile,
+           !name.isEmpty,
+           !name.hasPrefix("/"),
+           !name.contains("..") {
+            let candidate = dir.appendingPathComponent(name)
+            let ext = candidate.pathExtension.lowercased()
+            if fm.fileExists(atPath: candidate.path),
+               ["png", "jpg", "jpeg", "webp"].contains(ext) {
+                iconFilePath = candidate.path
+            }
+        }
+
         return MiniAppItem(
             id: id,
             name: manifest?.name ?? dir.lastPathComponent,
             icon: manifest?.icon ?? (isLandscape ? "🎮" : "🧰"),
+            iconFile: iconFilePath,
             version: manifest?.version ?? "1.0.0",
             orientation: orientation,
             entryURL: entryURL,
@@ -244,6 +260,7 @@ final class MiniAppStore: ObservableObject {
             category: manifest?.category ?? (isLandscape ? "游戏" : "工具"),
             fullscreen: manifest?.fullscreen ?? isLandscape,
             showCloseButton: manifest?.showCloseButton ?? true,
+            defaultHeaders: manifest?.defaultHeaders ?? [:],
             isBuiltIn: isBuiltIn
         )
     }

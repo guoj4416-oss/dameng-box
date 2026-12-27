@@ -16,10 +16,8 @@ struct MiniAppContainerView: View {
         ZStack(alignment: .topTrailing) {
             Color.black.ignoresSafeArea()
 
-            MiniAppWebView(
-                entryURL: app.entryURL,
-                readAccessURL: app.rootURL,
-                fullscreen: app.fullscreen,
+            CachedMiniAppWebView(
+                app: app,
                 onClose: onClose,
                 onToast: showToast,
                 onSetCloseButtonVisible: { visible in
@@ -114,28 +112,78 @@ struct MiniAppContainerView: View {
     }
 }
 
-final class WebViewCoordinator: NSObject, WKUIDelegate, UIGestureRecognizerDelegate {
-    let bridge: NativeBridge
+/// Mutable callback holder so a cached WKWebView can be rebound on every presentation.
+final class WebViewCallbacks {
+    var onClose: (() -> Void)?
+    var onToast: ((String) -> Void)?
+    var onSetCloseButtonVisible: ((Bool) -> Void)?
     var onEscapeGesture: (() -> Void)?
+}
 
-    init(
-        onClose: @escaping () -> Void,
-        onToast: @escaping (String) -> Void,
-        onSetCloseButtonVisible: @escaping (Bool) -> Void,
-        onEscapeGesture: @escaping () -> Void
-    ) {
-        self.bridge = NativeBridge()
-        self.onEscapeGesture = onEscapeGesture
+/// One persistent WKWebView runtime per mini-app id, keeping network connections and JS state warm.
+final class MiniAppWebViewRuntime: NSObject, WKUIDelegate, UIGestureRecognizerDelegate {
+    let appID: String
+    let webView: WKWebView
+    let bridge: NativeBridge
+    let callbacks = WebViewCallbacks()
+
+    init(app: MiniAppItem) {
+        self.appID = app.id
+        let controller = WKUserContentController()
+        let script = WKUserScript(
+            source: NativeBridge.injectedScript,
+            injectionTime: .atDocumentStart,
+            forMainFrameOnly: false
+        )
+        controller.addUserScript(script)
+        let b = NativeBridge()
+        self.bridge = b
+        controller.add(b, name: NativeBridge.handlerName)
+
+        let config = WKWebViewConfiguration()
+        config.userContentController = controller
+        config.allowsInlineMediaPlayback = true
+        config.mediaTypesRequiringUserActionForPlayback = []
+        config.preferences.setValue(true, forKey: "allowFileAccessFromFileURLs")
+
+        let wv = WKWebView(frame: .zero, configuration: config)
+        self.webView = wv
         super.init()
-        self.bridge.onClose = onClose
-        self.bridge.onToast = onToast
-        self.bridge.onSetCloseButtonVisible = onSetCloseButtonVisible
+
+        let cacheDir = app.rootURL.appendingPathComponent(".cache", isDirectory: true)
+        try? FileManager.default.createDirectory(at: cacheDir, withIntermediateDirectories: true)
+        try? cacheDir.setResourceValue(true, forKey: .isExcludedFromBackupKey)
+        b.cacheDirectory = cacheDir
+        b.defaultHeaders = app.defaultHeaders
+        b.webView = wv
+
+        // Captures only the callback box (no reference to self) to avoid a retain cycle.
+        let cb = callbacks
+        b.onClose = { cb.onClose?() }
+        b.onToast = { cb.onToast?() }
+        b.onSetCloseButtonVisible = { cb.onSetCloseButtonVisible?() }
+
+        wv.isOpaque = false
+        wv.backgroundColor = .black
+        wv.uiDelegate = self
+        wv.scrollView.bounces = !app.fullscreen
+        wv.scrollView.contentInsetAdjustmentBehavior = app.fullscreen ? .never : .automatic
+
+        // Safe emergency exit: three-finger tap anywhere on screen
+        let escapeTap = UITapGestureRecognizer(target: self, action: #selector(handleEscapeTap(_:)))
+        escapeTap.numberOfTouchesRequired = 3
+        escapeTap.numberOfTapsRequired = 1
+        escapeTap.cancelsTouchesInView = false
+        escapeTap.delegate = self
+        wv.addGestureRecognizer(escapeTap)
+
+        wv.loadFileURL(app.entryURL, allowingReadAccessTo: app.rootURL)
     }
 
     @objc func handleEscapeTap(_ gesture: UITapGestureRecognizer) {
         if gesture.state == .ended {
             DispatchQueue.main.async {
-                self.onEscapeGesture?()
+                self.callbacks.onEscapeGesture?()
             }
         }
     }
@@ -186,63 +234,74 @@ final class WebViewCoordinator: NSObject, WKUIDelegate, UIGestureRecognizerDeleg
     }
 }
 
-private struct MiniAppWebView: UIViewRepresentable {
-    let entryURL: URL
-    let readAccessURL: URL
-    let fullscreen: Bool
+/// LRU pool keeps up to 3 mini-app WebViews alive; per-id isolation prevents localStorage leakage.
+final class MiniAppWebViewPool {
+    static let shared = MiniAppWebViewPool()
+    private var runtimes: [String: MiniAppWebViewRuntime] = [:]
+    private var order: [String] = []
+    private let maxCount = 3
+
+    func runtime(for app: MiniAppItem) -> MiniAppWebViewRuntime {
+        if let existing = runtimes[app.id] {
+            touch(app.id)
+            return existing
+        }
+        let rt = MiniAppWebViewRuntime(app: app)
+        runtimes[app.id] = rt
+        order.append(app.id)
+        trim()
+        return rt
+    }
+
+    func existingRuntime(for id: String) -> MiniAppWebViewRuntime? {
+        runtimes[id]
+    }
+
+    func evict(_ id: String) {
+        runtimes.removeValue(forKey: id)
+        order.removeAll { $0 == id }
+    }
+
+    private func touch(_ id: String) {
+        order.removeAll { $0 == id }
+        order.append(id)
+    }
+
+    private func trim() {
+        while order.count > maxCount {
+            let id = order.removeFirst()
+            runtimes.removeValue(forKey: id)
+        }
+    }
+}
+
+private struct CachedMiniAppWebView: UIViewRepresentable {
+    let app: MiniAppItem
     let onClose: () -> Void
     let onToast: (String) -> Void
     let onSetCloseButtonVisible: (Bool) -> Void
     let onEscapeGesture: () -> Void
 
-    func makeCoordinator() -> WebViewCoordinator {
-        WebViewCoordinator(
-            onClose: onClose,
-            onToast: onToast,
-            onSetCloseButtonVisible: onSetCloseButtonVisible,
-            onEscapeGesture: onEscapeGesture
-        )
-    }
-
     func makeUIView(context: Context) -> WKWebView {
-        let controller = WKUserContentController()
-        let script = WKUserScript(
-            source: NativeBridge.injectedScript,
-            injectionTime: .atDocumentStart,
-            forMainFrameOnly: false
-        )
-        controller.addUserScript(script)
-        controller.add(context.coordinator.bridge, name: NativeBridge.handlerName)
-
-        let config = WKWebViewConfiguration()
-        config.userContentController = controller
-        config.allowsInlineMediaPlayback = true
-        config.mediaTypesRequiringUserActionForPlayback = []
-        config.preferences.setValue(true, forKey: "allowFileAccessFromFileURLs")
-
-        let webView = WKWebView(frame: .zero, configuration: config)
-        webView.isOpaque = false
-        webView.backgroundColor = .black
-        webView.uiDelegate = context.coordinator
-        webView.scrollView.bounces = !fullscreen
-        webView.scrollView.contentInsetAdjustmentBehavior = fullscreen ? .never : .automatic
-        context.coordinator.bridge.webView = webView
-
-        // Safe emergency exit: three-finger tap anywhere on screen
-        let escapeTap = UITapGestureRecognizer(target: context.coordinator, action: #selector(WebViewCoordinator.handleEscapeTap(_:)))
-        escapeTap.numberOfTouchesRequired = 3
-        escapeTap.numberOfTapsRequired = 1
-        escapeTap.cancelsTouchesInView = false
-        escapeTap.delegate = context.coordinator
-        webView.addGestureRecognizer(escapeTap)
-
-        webView.loadFileURL(entryURL, allowingReadAccessTo: readAccessURL)
-        return webView
+        let rt = MiniAppWebViewPool.shared.runtime(for: app)
+        bind(rt)
+        return rt.webView
     }
 
-    func updateUIView(_ uiView: WKWebView, context: Context) {}
+    func updateUIView(_ uiView: WKWebView, context: Context) {
+        if let rt = MiniAppWebViewPool.shared.existingRuntime(for: app.id) {
+            bind(rt)
+        }
+    }
 
-    static func dismantleUIView(_ uiView: WKWebView, coordinator: WebViewCoordinator) {
-        uiView.configuration.userContentController.removeScriptMessageHandler(forName: NativeBridge.handlerName)
+    private func bind(_ rt: MiniAppWebViewRuntime) {
+        rt.callbacks.onClose = onClose
+        rt.callbacks.onToast = onToast
+        rt.callbacks.onSetCloseButtonVisible = onSetCloseButtonVisible
+        rt.callbacks.onEscapeGesture = onEscapeGesture
+    }
+
+    static func dismantleUIView(_ uiView: WKWebView, coordinator: ()) {
+        uiView.removeFromSuperview()
     }
 }

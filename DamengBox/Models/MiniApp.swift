@@ -4,6 +4,7 @@ struct MiniAppManifest: Codable {
     var id: String
     var name: String
     var icon: String?
+    var iconFile: String?
     var version: String?
     var orientation: String?
     var entry: String?
@@ -11,12 +12,14 @@ struct MiniAppManifest: Codable {
     var category: String?
     var fullscreen: Bool?
     var showCloseButton: Bool?
+    var defaultHeaders: [String: String]?
 }
 
 struct MiniAppItem: Identifiable, Equatable {
     let id: String
     let name: String
     let icon: String
+    let iconFile: String?
     let version: String
     let orientation: String // "portrait" | "landscape" | "auto"
     let entryURL: URL
@@ -25,6 +28,7 @@ struct MiniAppItem: Identifiable, Equatable {
     let category: String
     let fullscreen: Bool
     let showCloseButton: Bool
+    let defaultHeaders: [String: String]
     let isBuiltIn: Bool
 
     var orientationLabel: String {

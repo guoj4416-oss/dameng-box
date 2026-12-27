@@ -1,17 +1,19 @@
-# 大梦软件盒（DamengBox）小程序 / 横屏游戏开发说明
+# 大梦软件盒（DamengBox）小程序 / 横屏游戏开发说明 v1.3.0
 
-将本文件直接发给任何 AI，告诉它：**“请严格按照这份规范开发并打包成 `.zip`”**，即可一键导入「大梦软件盒」运行。
+将本文件直接发给任何 AI，告诉它：**「请严格按照这份规范开发并打包成 `.zip`」**，即可一键导入「大梦软件盒」运行。
 
 ---
 
-## 一、大梦软件盒源码位置
+## 一、项目信息
 
-- 本地工程目录：`C:\Users\92768\.gemini\antigravity\scratch\dameng-box`
-- GitHub 仓库：https://github.com/guoj4416-oss/dameng-box
-- 核心桥接源码：`DamengBox/Services/NativeBridge.swift`
-- 小程序加载与导入逻辑：`DamengBox/Services/MiniAppStore.swift`
-- 容器与横竖屏控制：`DamengBox/Views/MiniAppContainerView.swift`
-- 内置示例：`DamengBox/BuiltInApps/`
+- **外壳源码仓库**：https://github.com/guoj4416-oss/dameng-box（分支 `main`，工作流 `build-ipa.yml`，`macos-15`）
+- **本地工程目录**：`C:\Users\92768\.gemini\antigravity\scratch\dameng-box`（资料副本：`D:\大梦软件库\大梦工具盒\source`）
+- **桥接实现**：`DamengBox/Services/NativeBridge.swift`
+- **加载与导入**：`DamengBox/Services/MiniAppStore.swift`
+- **容器与方向控制**：`DamengBox/Views/MiniAppContainerView.swift`
+- **当前外壳版本**：`v1.3.0`（Build `4`），Bundle ID 固定 `com.dameng.box`
+
+> **v1.3.0 起平台级网络加速对所有小程序自动生效，无需逐个定制**：连接复用与更大 HTTP 缓存、常见平台智能 `Referer/UA`、大文件 HEAD 探测 + `Range` 分片并发下载、下载结果本地缓存、`saveVideoToPhotos` 命中缓存免二次下载、按小程序 ID 的 WKWebView 热复用。老小程序零改动即可受益。
 
 ---
 
@@ -25,7 +27,7 @@ my-app.zip
 └── assets/...          # 图片、音频等（可选）
 ```
 
-> 打包时既可以直接压缩这几个文件，也可以把它们放在单个文件夹里再压缩；盒子会自动识别根目录。
+> 既可以直接压缩这几个文件，也可以放在单个文件夹里再压缩；盒子会自动识别根目录。
 
 ---
 
@@ -39,135 +41,186 @@ my-app.zip
   "version": "1.0.0",
   "orientation": "portrait",
   "fullscreen": false,
-  "showCloseButton": false,
+  "showCloseButton": true,
   "category": "工具",
   "entry": "index.html",
-  "description": "一句话简介"
+  "description": "一句话简介",
+  "defaultHeaders": {
+    "Referer": "https://example.com/"
+  }
 }
 ```
 
 | 字段 | 类型 | 必填 | 说明 |
 | :--- | :--- | :--- | :--- |
-| `id` | string | 推荐 | 唯一标识（仅字母/数字/`-`/`_`，导入同 `id` 会覆盖更新） |
+| `id` | string | 推荐 | 唯一标识（仅字母/数字/`-`/`_`，同 ID 导入会弹窗选覆盖或保留两个） |
 | `name` | string | 推荐 | 首页宫格显示名称 |
-| `icon` | string | 可选 | Emoji 图标（如 `🎬`、`🎮`、`🧰`） |
+| `icon` | string | 可选 | Emoji 图标（如 `🎬`、`🎮`、`🧰`）；当 `iconFile` 有效时作为旧外壳回退 |
+| `iconFile` | string | 可选 | v1.4.0+，小程序包内自定义图片图标文件名（如 `icon.png`，支持 png/jpg/jpeg/webp），优先于 `icon` 显示在首页宫格 |
 | `version` | string | 可选 | 版本号，默认 `"1.0.0"` |
 | `orientation` | string | 可选 | `"portrait"`（竖屏，默认）/ `"landscape"`（横屏）/ `"auto"`（自适应） |
 | `fullscreen` | boolean | 可选 | `true` 隐藏状态栏与安全区留白（横屏游戏默认 `true`） |
-| `showCloseButton` | boolean | 可选 | `false` 隐藏右上角系统悬浮 `✕` 按钮（默认 `true`）。隐藏后可由小程序页面自定义“返回首页”按钮并调用 `window.DamengBox.close()`；用户随时可**三指轻点屏幕**呼出安全返回菜单 |
+| `showCloseButton` | boolean | 可选 | `false` 隐藏右上角系统悬浮 `✕` 按钮（默认 `true`）；隐藏后页面需自定义返回按钮调用 `window.DamengBox.close()`；用户随时可**三指轻点屏幕**呼出安全返回菜单 |
 | `category` | string | 可选 | 分类（如 `"工具"`、`"游戏"`），用于搜索 |
 | `entry` | string | 可选 | 入口 HTML 文件名，默认 `"index.html"` |
 | `description` | string | 可选 | 一句话简介 |
+| `defaultHeaders` | object | 可选 | v1.3.0+，小程序级默认 HTTP 请求头，原生请求自动注入，可被单次调用参数覆盖 |
 
 ---
 
 ## 四、原生 JS 桥接接口（`window.DamengBox`）
 
-> **重要**：所有原生接口都在网页脚本执行前通过 `.atDocumentStart` 注入到 **`window.DamengBox`**（**区分大小写**），且全部返回 **Promise**。
-> 原生 `WKScriptMessageHandler` 通道名为 `DamengBoxBridge`。
+> **重要**：所有原生接口在网页脚本执行前通过 `.atDocumentStart` 注入到 **`window.DamengBox`**（**区分大小写**），除 `supports` 外全部返回 **Promise**。原生消息通道名为 `DamengBoxBridge`。
 
-### 1. 判断是否运行在大梦软件盒内
+### 1. 判断是否运行在大梦软件盒内 / 能力检测
 
 ```js
 const inBox = Boolean(window.DamengBox && window.DamengBox.isNativeBox);
+if (window.DamengBox.supports('downloadFile')) {
+  // 使用 v1.3.0 新能力
+}
 ```
 
-### 2. 读取剪贴板：`getClipboard()`
+### 2. 剪贴板
 
 ```js
-const text = await window.DamengBox.getClipboard(); // 返回 string
+const text = await window.DamengBox.getClipboard();
+await window.DamengBox.copyText("要复制的内容");
 ```
 
-### 3. 写入剪贴板：`copyText(text)`
+### 3. 原生 HTTP 请求（绕开 CORS）
 
 ```js
-await window.DamengBox.copyText("要复制的内容"); // 返回 true
-```
-
-### 4. 原生 HTTP 请求（绕开网页 CORS 跨域限制）：`httpRequest(options)`
-
-```js
+// 传统用法（返回 body 字符串，兼容所有版本）
 const res = await window.DamengBox.httpRequest({
   url: "https://example.com/api/parse",
   method: "POST",                    // 默认 "GET"
   headers: { "Content-Type": "application/json" },
-  body: { url: "https://..." }       // 可传对象或字符串
+  body: { url: "https://..." },       // 对象或字符串
+  timeout: 30
 });
-// 返回: { status: 200, body: "响应文本字符串" }
+// { status: 200, body: "响应文本", headers: {...}, finalUrl: "..." }
+
+// v1.3.0+ 推荐：JSON 接口直接拿对象，省去页面 JSON.parse；GET 可设内存缓存秒数
+const res = await window.DamengBox.httpRequest({
+  url: "https://example.com/api/config",
+  responseType: "json",
+  cacheTTL: 300
+});
+// { status: 200, json: {...}, headers: {...}, finalUrl: "..." }
 ```
 
-### 5. 下载视频并保存到 iPhone 系统相册：`saveVideoToPhotos(input)`
+### 4. 通用下载（v1.3.0+，推荐所有下载类小程序使用）
 
 ```js
-// 方式 1：直接传字符串 url
+const file = await window.DamengBox.downloadFile({
+  url: "https://example.com/video.mp4",
+  referer: "https://www.douyin.com/",     // 可选，留空时外壳自动按域名推断
+  userAgent: "Mozilla/5.0 ...",           // 可选
+  headers: { "Cookie": "..." },           // 可选
+  cacheKey: "video-123",                  // 可选，用于命中缓存
+  fileName: "video.mp4"                   // 可选，指定扩展名
+});
+// 返回: { filePath: "/var/.../.cache/xxx.mp4", localUrl: "file:///var/...", cached: false, size: 123456 }
+```
+
+外壳自动执行：HEAD 探测 → 支持 `Range` 且大于 512KB 时 3~5 分片并发 → 落盘到小程序私有 `.cache/` 目录（自动排除 iCloud 备份）→ 再次请求相同 URL 直接命中缓存。
+
+### 5. 下载进度与缓存清理（v1.3.0+）
+
+```js
+await window.DamengBox.onDownloadProgress(({ id, received, total }) => {
+  if (total > 0) console.log(`进度 ${Math.round(received / total * 100)}%`);
+});
+await window.DamengBox.clearCache(); // 清空当前小程序的下载与 GET 缓存
+```
+
+### 6. 视频 / 图片保存到系统相册
+
+```js
+// 方式 1：直接传 URL（v1.3.0 起自动走通用下载引擎，且命中缓存时零流量）
 await window.DamengBox.saveVideoToPhotos("https://example.com/video.mp4");
 
-// 方式 2（v1.1.0+）：传对象支持 Referer / User-Agent / 自定义 headers（适合抖音等平台）
+// 方式 2：传对象，支持自定义头或本地文件路径（v1.3.0+）
 await window.DamengBox.saveVideoToPhotos({
   url: "https://example.com/video.mp4",
   referer: "https://www.douyin.com/",
   userAgent: "Mozilla/5.0 ...",
   headers: { "Cookie": "..." }
 });
-// 成功返回: { saved: true }
-// 失败抛出 Error（如未授权相册、HTTP 错误、写入失败）
-```
+await window.DamengBox.saveVideoToPhotos({ filePath: file.filePath }); // 复用已下载文件，零二次下载
+// 成功返回: { saved: true }；失败抛出 Error
 
-### 6. 保存图片到 iPhone 系统相册：`saveImageToPhotos(input)`
-
-```js
-// 支持网络 URL、data:image/...;base64,...，或对象 { source, url, headers }
+// 图片：网络 URL、data:image/...;base64,...，或 { source, url, headers }
 await window.DamengBox.saveImageToPhotos("https://example.com/pic.jpg");
-// 成功返回: { saved: true }
 ```
 
-### 7. 其他新增接口（v1.1.0+）
-
-```js
-window.DamengBox.supports("saveVideoToPhotos"); // boolean
-const device = await window.DamengBox.getDeviceInfo(); // { platform, systemVersion, model, boxVersion }
-// 原生支持 alert() / confirm() / prompt() 弹窗
-```
-
-### 7. 动态切换屏幕方向：`setOrientation(mode)`
+### 7. 屏幕方向与返回控制
 
 ```js
 await window.DamengBox.setOrientation("landscape"); // "portrait" | "landscape" | "auto"
-```
-
-### 8. 原生底部轻提示：`toast(message)`
-
-```js
-await window.DamengBox.toast("已保存到系统相册");
-```
-
-### 9. 隐藏/显示系统右上角返回大叉 & 自定义返回首页（v1.2.0+）
-
-```js
-// 动态隐藏或显示右上角悬浮 X 按钮
 await window.DamengBox.setCloseButtonVisible(false);
 await window.DamengBox.setCloseButtonVisible(true);
-
-// 在你页面自己的“返回首页”按钮点击事件里调用：
 await window.DamengBox.close();
 ```
-> 注：隐藏大叉后，用户随时可以通过 **三指轻点屏幕任意位置** 呼出系统安全菜单（选择「返回首页」或「显示右上角关闭按钮」），不用担心误触或卡死。
+> 隐藏大叉后，用户随时可通过**三指轻点屏幕任意位置**呼出系统安全菜单（返回首页 / 显示右上角关闭按钮）。
 
-### 10. 关闭当前小程序并返回首页：`close()`
+### 8. 其他
 
 ```js
-await window.DamengBox.close();
+const device = await window.DamengBox.getDeviceInfo(); // { platform, systemVersion, model, boxVersion }
+await window.DamengBox.toast("已保存到系统相册");
+// 原生支持 alert() / confirm() / prompt()
 ```
 
 ---
 
-## 五、常见问题排查（如 `saveVideoToPhotos` 报错）
+## 五、给小程序开发 AI 的统一实现规范（必读）
+
+所有新小程序必须按以下模板逻辑编写，保证在盒子里获得最佳速度，不针对单个软件特化：
+
+1. **能力检测与降级**：凡 v1.3.0 新接口先用 `supports()` 判断；不可用时回退到旧接口，保证旧外壳也能跑。
+2. **下载与预览一次完成**：视频类小程序先 `downloadFile(url, headers)` 落盘，再把返回的 `filePath` / `localUrl` 交给 `<video controls playsinline webkit-playsinline src="...">` 预览；点保存时调用 `saveVideoToPhotos({ filePath })`，**同一份文件既不二次联网也不二次下载**。
+3. **请求头交给外壳**：通常不必手写 `Referer/UA`（外壳已内置抖音/快手/B站/小红书/微博等常见域名映射）；特殊平台才在调用时传 `referer / userAgent / headers`，或在 `manifest.json` 配 `defaultHeaders`。
+4. **JSON 接口用 `responseType: "json"`**：避免页面再次 `JSON.parse`；对稳定的 GET 配置类接口加 `cacheTTL`（如 300 秒），减少重复往返。
+5. **展示下载进度**：注册 `onDownloadProgress` 并显示百分比或进度条，避免长下载时像卡死。
+6. **资源约定**：HTML/CSS/JS 使用相对路径；支持 HTML5、CSS3、JS、Canvas 2D、WebGL、WebAssembly、Web Audio、`localStorage`；**不支持**直接运行 `.ipa`。
+
+### 标准参考实现（视频/下载类小程序）
+
+```js
+const box = window.DamengBox;
+if (box && box.supports('onDownloadProgress')) {
+  await box.onDownloadProgress(({ received, total }) => {
+    if (total > 0) setStatus(`下载中 ${Math.round(received / total * 100)}%`);
+  });
+}
+
+async function fetchVideo(url, headers = {}) {
+  if (box && box.supports('downloadFile')) {
+    const f = await box.downloadFile({ url, ...headers });
+    videoEl.src = f.localUrl || f.filePath;  // 本地预览，零二次联网
+    return f.filePath;
+  }
+  videoEl.src = url; // 旧版本降级
+  return null;
+}
+
+async function saveVideo(url, filePath, headers = {}) {
+  if (box && filePath && box.supports('downloadFile')) {
+    await box.saveVideoToPhotos({ filePath }); // 本地直写相册
+  } else {
+    await box.saveVideoToPhotos({ url, ...headers });
+  }
+}
+```
+
+---
+
+## 六、常见问题排查
 
 1. **接口对象名必须严格写成 `window.DamengBox`**（注意大小写 `D` 和 `B`）。
-2. **`saveVideoToPhotos` 当前只接收字符串参数 `url`**，不能传对象 `{ url, headers }`。
-3. 视频预览推荐直接用：
-   ```html
-   <video controls playsinline webkit-playsinline src="..."></video>
-   ```
-4. 本盒子支持：HTML5、CSS3、JS、Canvas 2D、WebGL、WebAssembly、Web Audio、`localStorage`；**不支持**直接运行 `.ipa`。
-5. 若遇到抖音等平台下载视频需要携带特定 `Referer` / `User-Agent` / `Cookie` 才能下载成功，需在原生 `NativeBridge.swift` 扩展 `saveVideoToPhotos` 支持自定义 `headers` 参数后再重新编译。
+2. **`saveVideoToPhotos` 支持字符串 URL，也支持对象 `{ url, referer, userAgent, headers, filePath }`**；v1.3.0 起无需小程序自己处理 `Referer/UA` 也能自动适配常见平台。
+3. 视频预览推荐 `<video controls playsinline webkit-playsinline src="..."></video>`；v1.3.0 起优先把 `downloadFile` 返回的 `localUrl` 赋给 `src`。
+4. 若下载提示「请在系统设置中允许访问相册」，需开启相册写入权限；若提示「无效的本地文件路径」，说明传入了非当前小程序 `.cache/` 目录的 `filePath`。
+5. 不同小程序之间 `localStorage` 相互隔离且随热复用保留；覆盖导入同 ID 小程序会自动清理旧缓存视图，加载新内容。

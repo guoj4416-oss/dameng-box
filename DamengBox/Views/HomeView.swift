@@ -71,11 +71,21 @@ struct HomeView: View {
                             } label: {
                                 VStack(spacing: 8) {
                                     ZStack(alignment: .topTrailing) {
-                                        Text(app.icon)
-                                            .font(.system(size: 38))
-                                            .frame(width: 72, height: 72)
-                                            .background(Color(.secondarySystemBackground))
-                                            .cornerRadius(18)
+                                        if let iconPath = app.iconFile,
+                                           let image = UIImage(contentsOfFile: iconPath) {
+                                            Image(uiImage: image)
+                                                .resizable()
+                                                .scaledToFill()
+                                                .frame(width: 72, height: 72)
+                                                .clipped()
+                                                .cornerRadius(18)
+                                        } else {
+                                            Text(app.icon)
+                                                .font(.system(size: 38))
+                                                .frame(width: 72, height: 72)
+                                                .background(Color(.secondarySystemBackground))
+                                                .cornerRadius(18)
+                                        }
 
                                         if isManaging {
                                             Image(systemName: "minus.circle.fill")
@@ -295,14 +305,17 @@ private struct GuideSheetView: View {
                     .font(.system(.caption, design: .monospaced))
                 }
 
-                Section(header: Text("原生能力 (window.DamengBox v1.1.0)")) {
-                    Text("• saveVideoToPhotos(url 或 { url, headers, referer, userAgent })")
+                Section(header: Text("原生能力 (window.DamengBox v1.3.0)")) {
+                    Text("• 通用网络加速：连接复用、智能 Referer/UA、分片并发下载、本地缓存，所有小程序自动生效")
+                    Text("• downloadFile(url 或 { url, referer, userAgent, headers }) — 下载并落盘，返回 file:// 路径")
+                    Text("• onDownloadProgress(cb) / clearCache() — 下载进度与缓存清理")
+                    Text("• saveVideoToPhotos(url 或 { url | filePath, headers, referer, userAgent })")
                     Text("• saveImageToPhotos(src 或 { source, headers })")
+                    Text("• httpRequest({ url, method, headers, body, responseType, cacheTTL }) — 原生请求（无跨域限制）")
                     Text("• getClipboard() / copyText(text) — 剪贴板读写")
-                    Text("• httpRequest(options) — 原生请求（无跨域限制）")
                     Text("• getDeviceInfo() / supports(name)")
                     Text("• setOrientation('landscape'|'portrait'|'auto')")
-                    Text("• toast(msg) / close()")
+                    Text("• setCloseButtonVisible(bool) / toast(msg) / close()")
                 }
                 .font(.footnote)
             }
