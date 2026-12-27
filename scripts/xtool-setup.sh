@@ -2,6 +2,12 @@
 # 一键准备 xtool 本地编译环境（在 WSL2 Ubuntu 终端里、用普通用户运行，不要 sudo 整个脚本）
 # 用法： bash scripts/xtool-setup.sh
 set -euo pipefail
+# 已安装 Swiftly 时先加载其环境，避免重复下载和重新 init
+if [ -f "$HOME/.local/share/swiftly/env.sh" ]; then
+  # shellcheck disable=SC1090
+  . "$HOME/.local/share/swiftly/env.sh"
+fi
+export PATH="$HOME/.local/share/swiftly/bin:$HOME/.local/bin:$PATH"
 
 echo "== 1/3 Swift 工具链 =="
 if ! command -v swift >/dev/null 2>&1; then
