@@ -452,8 +452,9 @@ final class NativeBridge: NSObject, WKScriptMessageHandler {
                     try? fm.removeItem(at: target)
                     try fm.moveItem(at: tempURL, to: target)
                     let size = (try target.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
-                    self.reportProgress(id: id, received: size, total: size)
-                    completion(.success(target, Int64(size), false))
+                    let size64 = Int64(size)
+                    self.reportProgress(id: id, received: size64, total: size64)
+                    completion(.success(target, size64, false))
                 } catch {
                     completion(.failure("保存缓存失败: \(error.localizedDescription)"))
                 }
