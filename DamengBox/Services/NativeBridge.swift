@@ -355,7 +355,7 @@ final class NativeBridge: NSObject, WKScriptMessageHandler {
         }
         do {
             try FileManager.default.createDirectory(at: cacheDir, withIntermediateDirectories: true)
-            try cacheDir.setResourceValue(true, forKey: .isExcludedFromBackupKey)
+            try (cacheDir as NSURL).setResourceValue(true, forKey: .isExcludedFromBackupKey)
         } catch {
             return resolve(id: id, ok: false, error: "创建缓存目录失败: \(error.localizedDescription)")
         }
@@ -416,7 +416,7 @@ final class NativeBridge: NSObject, WKScriptMessageHandler {
             let total = http?.expectedContentLength ?? -1
             let acceptRanges = (http?.value(forHTTPHeaderField: "Accept-Ranges") ?? "").lowercased().contains("bytes")
             let ext = explicitExt
-                ?? Self.mimeExtension(http?.mimeType)
+                ?? self.mimeExtension(http?.mimeType)
                 ?? (url.pathExtension.isEmpty ? "" : "." + url.pathExtension)
             let target = cacheDir.appendingPathComponent(key + ext)
 

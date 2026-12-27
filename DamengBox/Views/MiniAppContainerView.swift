@@ -152,7 +152,7 @@ final class MiniAppWebViewRuntime: NSObject, WKUIDelegate, UIGestureRecognizerDe
 
         let cacheDir = app.rootURL.appendingPathComponent(".cache", isDirectory: true)
         try? FileManager.default.createDirectory(at: cacheDir, withIntermediateDirectories: true)
-        try? cacheDir.setResourceValue(true, forKey: .isExcludedFromBackupKey)
+        try? (cacheDir as NSURL).setResourceValue(true, forKey: .isExcludedFromBackupKey)
         b.cacheDirectory = cacheDir
         b.defaultHeaders = app.defaultHeaders
         b.webView = wv
@@ -160,8 +160,8 @@ final class MiniAppWebViewRuntime: NSObject, WKUIDelegate, UIGestureRecognizerDe
         // Captures only the callback box (no reference to self) to avoid a retain cycle.
         let cb = callbacks
         b.onClose = { cb.onClose?() }
-        b.onToast = { cb.onToast?() }
-        b.onSetCloseButtonVisible = { cb.onSetCloseButtonVisible?() }
+        b.onToast = { msg in cb.onToast?(msg) }
+        b.onSetCloseButtonVisible = { visible in cb.onSetCloseButtonVisible?(visible) }
 
         wv.isOpaque = false
         wv.backgroundColor = .black
