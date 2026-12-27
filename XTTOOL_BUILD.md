@@ -12,6 +12,17 @@
 | `Support/Info-xtool.plist` | xtool 增量 Info.plist（权限文案 / 横竖屏 / ATS / 文件共享，无 `$(...)` 占位符） |
 | `DamengBox/Services/MiniAppStore.swift` | 用 `#if SWIFT_PACKAGE` 在 `Bundle.main` 找不到 `BuiltInApps` 时回退到 `Bundle.module`（Xcode 构建路径不受影响） |
 
+## 一键脚本（WSL Ubuntu 里运行）
+
+```bash
+cd /mnt/c/Users/92768/.gemini/antigravity/scratch/dameng-box
+bash scripts/xtool-setup.sh   # 装 Swift 6.4（Swiftly）+ 下载 xtool，并打印下一步提示
+# 中途需要你本人：浏览器下载 Xcode.xip → xtool setup（Apple ID 登录 + 指定 xip 路径）
+bash scripts/xtool-build.sh   # 编译 → 校验 Info.plist → 生成 dist/DamengBox-unsigned.ipa
+```
+
+> 若 WorkBuddy 的命令安全策略把 `wsl.exe` 列入程序黑名单，需要到 WorkBuddy 安全中心 → Command Security → Program Blacklist 中移除 `wsl.exe` 才能由 AI 代跑；否则你直接在 Ubuntu 终端执行上面命令即可。
+
 ## 一次性环境准备（Windows + WSL2）
 
 1. **装 WSL2 + Ubuntu**（管理员 PowerShell）：`wsl --install`，然后重启。
