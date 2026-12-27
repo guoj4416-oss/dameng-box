@@ -9,6 +9,7 @@ final class NativeBridge: NSObject, WKScriptMessageHandler {
 
     weak var webView: WKWebView?
     var cacheDirectory: URL?
+    var appID: String?
     var defaultHeaders: [String: String] = [:]
     var onClose: (() -> Void)?
     var onToast: ((String) -> Void)?
@@ -93,13 +94,23 @@ final class NativeBridge: NSObject, WKScriptMessageHandler {
       };
 
       const api = {
-        version: '1.5.0',
+        version: '1.6.0',
         isNativeBox: true,
-        supports: (name) => typeof api[name] === 'function',
+        supports: (name) => {
+          if (name === 'storage') return !!(api.storage && typeof api.storage.get === 'function');
+          return typeof api[name] === 'function';
+        },
         getDeviceInfo: () => call('getDeviceInfo'),
         getClipboard: () => call('getClipboard'),
         copyText: (text) => call('copyText', { text: String(text || '') }),
         httpRequest: (options) => call('httpRequest', options || {}),
+        storage: {
+          get: (key) => call('storageGet', { key: String(key) }),
+          set: (key, value) => call('storageSet', { key: String(key), value: (value === undefined ? null : value) }),
+          remove: (key) => call('storageRemove', { key: String(key) }),
+          keys: () => call('storageKeys'),
+          clear: () => call('storageClear')
+        },
         downloadFile: (input) => {
           const payload = (input && typeof input === 'object') ? input : { url: String(input || '') };
           return call('downloadFile', payload);
@@ -146,7 +157,7 @@ final class NativeBridge: NSObject, WKScriptMessageHandler {
                 "platform": "iOS",
                 "systemVersion": device.systemVersion,
                 "model": device.model,
-                "boxVersion": Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.5.0"
+                "boxVersion": Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.6.0"
             ]
             resolve(id: id, ok: true, data: info)
 
@@ -180,6 +191,21 @@ final class NativeBridge: NSObject, WKScriptMessageHandler {
 
         case "httpRequest":
             handleHttpRequest(id: id, payload: payload)
+
+        case "storageGet":
+            handleStorageGet(id: id, payload: payload)
+
+        case "storageSet":
+            handleStorageSet(id: id, payload: payload)
+
+        case "storageRemove":
+            handleStorageRemove(id: id, payload: payload)
+
+        case "storageKeys":
+            handleStorageKeys(id: id)
+
+        case "storageClear":
+            handleStorageClear(id: id)
 
         case "downloadFile":
             handleDownloadFile(id: id, payload: payload)
@@ -659,6 +685,87 @@ final class NativeBridge: NSObject, WKScriptMessageHandler {
                 PHPhotoLibrary.requestAuthorization { completion($0 == .authorized) }
             }
         }
+    }
+
+    // MARK: - Native storage (per mini-app, outside the app folder so updates keep it)
+
+    private let storageLock = NSLock()
+    private var storageCache: [String: Any]?
+
+    private func loadStorageDict() -> [String: Any] {
+        if let cache = storageCache { return cache }
+        guard let appID = appID else { return [:] }
+        let file = MiniAppDataStore.storageFile(for: appID)
+        if let data = try? Data(contentsOf: file),
+           let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            storageCache = obj
+            return obj
+        }
+        storageCache = [:]
+        return [:]
+    }
+
+    private func persistStorageDict(_ dict: [String: Any]) {
+        guard let appID = appID else { return }
+        storageCache = dict
+        let file = MiniAppDataStore.storageFile(for: appID)
+        if let data = try? JSONSerialization.data(withJSONObject: dict, options: []) {
+            try? data.write(to: file, options: [.atomic])
+        }
+    }
+
+    private func handleStorageGet(id: String, payload: [String: Any]) {
+        let key = payload["key"] as? String ?? ""
+        storageLock.lock()
+        let dict = loadStorageDict()
+        let value = dict[key]
+        storageLock.unlock()
+        if let value = value {
+            resolve(id: id, ok: true, data: value)
+        } else {
+            resolve(id: id, ok: true, data: NSNull())
+        }
+    }
+
+    private func handleStorageSet(id: String, payload: [String: Any]) {
+        let key = payload["key"] as? String ?? ""
+        guard !key.isEmpty else {
+            return resolve(id: id, ok: false, error: "storage key 不能为空")
+        }
+        let value: Any = payload["value"] ?? NSNull()
+        guard JSONSerialization.isValidJSONObject(["v": value]) else {
+            return resolve(id: id, ok: false, error: "storage value 必须是 JSON 可序列化的值")
+        }
+        storageLock.lock()
+        var dict = loadStorageDict()
+        dict[key] = value
+        persistStorageDict(dict)
+        storageLock.unlock()
+        resolve(id: id, ok: true, data: true)
+    }
+
+    private func handleStorageRemove(id: String, payload: [String: Any]) {
+        let key = payload["key"] as? String ?? ""
+        storageLock.lock()
+        var dict = loadStorageDict()
+        dict.removeValue(forKey: key)
+        persistStorageDict(dict)
+        storageLock.unlock()
+        resolve(id: id, ok: true, data: true)
+    }
+
+    private func handleStorageKeys(id: String) {
+        storageLock.lock()
+        let keys = Array(loadStorageDict().keys)
+        storageLock.unlock()
+        resolve(id: id, ok: true, data: keys)
+    }
+
+    private func handleStorageClear(id: String) {
+        storageLock.lock()
+        persistStorageDict([:])
+        storageLock.unlock()
+        resolve(id: id, ok: true, data: true)
     }
 
     private func resolve(id: String, ok: Bool, data: Any? = nil, error: String? = nil) {

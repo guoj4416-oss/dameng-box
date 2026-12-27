@@ -24,6 +24,12 @@
    - 「可安装」一键安装未装的小程序；「可更新」按 `id` + 版本号（优先 `versionCode`）提示更新，一键更新或全部更新；
    - 更新覆盖同 ID 目录、保留本地数据；首页有更新时显示蓝字提示与红色角标；删除仍在首页「管理」里操作。
    - 目录格式与网站搭建见 [STORE_WEBSITE_AI_PROMPT.md](STORE_WEBSITE_AI_PROMPT.md)。
+7. **设置 / 本地备份 / 原生 storage / 桌面快捷方式（v1.6.0+）**：
+   - 首页左上角齿轮进「设置」：三指返回开关；备份文件夹（系统文件夹选择器，可选 iCloud 云盘/文件 App 中的文件夹）；自动备份间隔（关闭/每天/每2天/每3天）；立即备份（仅数据/完整）、备份列表恢复、从文件导入恢复；最多保留最近 5 份。
+   - 备份内容：已装小程序文件（完整模式，排除 `.cache`）、原生 storage（`Documents/MiniAppData/<id>/storage.json`）、各小程序 `localStorage` 快照、盒子设置。换签名/卸载前请备份并确认备份文件夹在 iCloud/文件中；重装后重选文件夹即可恢复。
+   - 原生存储 API：`window.DamengBox.storage.get/set/remove/keys/clear`（`supports('storage')` 检测），每小程序独立、随备份打包、不占 5MB `localStorage` 配额。
+   - 桌面图标：外壳支持 `damengbox://open?id=<小程序id>`，长按首页小程序 →「添加到主屏幕（快捷指令）」按提示用系统「快捷指令」添加到主屏幕。
+   - 开发者文档见 [MINIAPP_DEV_GUIDE.md](MINIAPP_DEV_GUIDE.md) 第 9/10 节。
 
 ## `manifest.json` 模板
 

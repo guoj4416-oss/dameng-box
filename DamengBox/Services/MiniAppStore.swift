@@ -188,6 +188,8 @@ final class MiniAppStore: ObservableObject {
             UserDefaults.standard.set(Array(hiddenBuiltInIds), forKey: hiddenKey)
         } else {
             try? fm.removeItem(at: item.rootURL)
+            MiniAppDataStore.remove(appID: item.id)
+            MiniAppWebViewPool.shared.evict(item.id)
         }
         reload()
     }
@@ -195,6 +197,16 @@ final class MiniAppStore: ObservableObject {
     func restoreAllBuiltIns() {
         hiddenBuiltInIds.removeAll()
         UserDefaults.standard.removeObject(forKey: hiddenKey)
+        reload()
+    }
+
+    /// Reload hidden built-in ids from UserDefaults (used after restoring a backup) and refresh apps.
+    func refreshHiddenBuiltInsFromDefaults() {
+        if let saved = UserDefaults.standard.array(forKey: hiddenKey) as? [String] {
+            hiddenBuiltInIds = Set(saved)
+        } else {
+            hiddenBuiltInIds = []
+        }
         reload()
     }
 

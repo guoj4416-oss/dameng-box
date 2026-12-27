@@ -78,9 +78,10 @@ struct MiniAppContainerView: View {
         }
         .statusBar(hidden: app.fullscreen)
         .onAppear {
-            closeButtonVisible = app.showCloseButton
+            let threeFingerOn = AppSettings.threeFingerExitEnabled
+            closeButtonVisible = app.showCloseButton || !threeFingerOn
             AppDelegate.setOrientation(app.orientation)
-            if !app.showCloseButton {
+            if !app.showCloseButton && threeFingerOn {
                 showToast("三指轻点屏幕可随时返回首页")
             }
         }
@@ -126,6 +127,7 @@ final class MiniAppWebViewRuntime: NSObject, WKUIDelegate, UIGestureRecognizerDe
     let webView: WKWebView
     let bridge: NativeBridge
     let callbacks = WebViewCallbacks()
+    private var escapeTap: UITapGestureRecognizer?
 
     init(app: MiniAppItem) {
         self.appID = app.id
@@ -154,6 +156,7 @@ final class MiniAppWebViewRuntime: NSObject, WKUIDelegate, UIGestureRecognizerDe
         try? FileManager.default.createDirectory(at: cacheDir, withIntermediateDirectories: true)
         try? (cacheDir as NSURL).setResourceValue(true, forKey: .isExcludedFromBackupKey)
         b.cacheDirectory = cacheDir
+        b.appID = app.id
         b.defaultHeaders = app.defaultHeaders
         b.webView = wv
 
@@ -169,15 +172,21 @@ final class MiniAppWebViewRuntime: NSObject, WKUIDelegate, UIGestureRecognizerDe
         wv.scrollView.bounces = !app.fullscreen
         wv.scrollView.contentInsetAdjustmentBehavior = app.fullscreen ? .never : .automatic
 
-        // Safe emergency exit: three-finger tap anywhere on screen
-        let escapeTap = UITapGestureRecognizer(target: self, action: #selector(handleEscapeTap(_:)))
-        escapeTap.numberOfTouchesRequired = 3
-        escapeTap.numberOfTapsRequired = 1
-        escapeTap.cancelsTouchesInView = false
-        escapeTap.delegate = self
-        wv.addGestureRecognizer(escapeTap)
+        // Safe emergency exit: three-finger tap anywhere on screen (can be disabled in Settings)
+        let tap = UITapGestureRecognizer(target: self, action: #selector(handleEscapeTap(_:)))
+        tap.numberOfTouchesRequired = 3
+        tap.numberOfTapsRequired = 1
+        tap.cancelsTouchesInView = false
+        tap.delegate = self
+        tap.isEnabled = AppSettings.threeFingerExitEnabled
+        wv.addGestureRecognizer(tap)
+        self.escapeTap = tap
 
         wv.loadFileURL(app.entryURL, allowingReadAccessTo: app.rootURL)
+    }
+
+    func setThreeFingerEnabled(_ enabled: Bool) {
+        escapeTap?.isEnabled = enabled
     }
 
     @objc func handleEscapeTap(_ gesture: UITapGestureRecognizer) {
@@ -260,6 +269,13 @@ final class MiniAppWebViewPool {
     func evict(_ id: String) {
         runtimes.removeValue(forKey: id)
         order.removeAll { $0 == id }
+    }
+
+    func applyThreeFingerSetting() {
+        let enabled = AppSettings.threeFingerExitEnabled
+        for (_, runtime) in runtimes {
+            runtime.setThreeFingerEnabled(enabled)
+        }
     }
 
     private func touch(_ id: String) {

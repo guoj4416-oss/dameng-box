@@ -239,6 +239,20 @@ final class StoreManager: ObservableObject {
 
     // MARK: - Install / update
 
+    /// Streaming SHA-256 so multi-hundred-MB zips do not get loaded into memory at once.
+    static func sha256Hex(ofFile url: URL) throws -> String {
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        var hasher = SHA256()
+        while true {
+            let chunk = try handle.read(upToCount: 1024 * 1024) ?? Data()
+            if chunk.isEmpty { break }
+            hasher.update(data: chunk)
+        }
+        let digest = hasher.finalize()
+        return digest.map { String(format: "%02x", $0) }.joined()
+    }
+
     private func resolveZipURL(_ raw: String) -> URL? {
         if let url = URL(string: raw),
            let scheme = url.scheme?.lowercased(),
@@ -280,8 +294,7 @@ final class StoreManager: ObservableObject {
 
             if let expected = entry.sha256?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
                !expected.isEmpty {
-                let fileData = try Data(contentsOf: downloadedURL)
-                let actual = SHA256.hash(data: fileData).map { String(format: "%02x", $0) }.joined()
+                let actual = try Self.sha256Hex(ofFile: downloadedURL)
                 if actual != expected {
                     throw NSError(
                         domain: "DamengBox",

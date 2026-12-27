@@ -1,4 +1,4 @@
-# 大梦软件盒（DamengBox）小程序 / 横屏游戏开发说明 v1.3.0
+# 大梦软件盒（DamengBox）小程序 / 横屏游戏开发说明 v1.6.0
 
 将本文件直接发给任何 AI，告诉它：**「请严格按照这份规范开发并打包成 `.zip`」**，即可一键导入「大梦软件盒」运行。
 
@@ -174,6 +174,44 @@ await window.DamengBox.toast("已保存到系统相册");
 // 原生支持 alert() / confirm() / prompt()
 ```
 
+### 9. 原生持久存储：`window.DamengBox.storage`（v1.6.0+）
+
+```js
+const canNative = window.DamengBox.supports('storage'); // boolean
+await window.DamengBox.storage.set("bestScore", 120);                 // value 可为对象/数组/字符串/数字/布尔/null
+const v = await window.DamengBox.storage.get("bestScore");            // 不存在返回 null
+await window.DamengBox.storage.remove("bestScore");
+const keys = await window.DamengBox.storage.keys();                   // string[]
+await window.DamengBox.storage.clear();                               // 清空当前小程序全部原生存储
+```
+
+- 每个小程序独立存储，位置由外壳管理（`Documents/MiniAppData/<id>/storage.json`），不依赖 `file://` 浏览器源，**不占 `localStorage` 的 5MB 配额**。
+- 更新小程序（商店覆盖同 id）不会清掉原生存储；随盒子「本地备份（完整/仅数据）」一起打包恢复。
+- **数据保存规范（必须）**：需要长期保留的分数/进度/设置/解锁等全部用 `storage`（没有则回退带前缀 `localStorage`）；图片/音频/视频/模型等大资源不要放 storage，放包内或用 `downloadFile` 缓存（`.cache` 不进备份）；不要用 IndexedDB / Service Worker / Cache Storage / cookie / sessionStorage 存长期数据。
+- 回退封装（同时兼容 v1.6.0 之前的外壳与浏览器调试）：`supports('storage')` 为假时，用 `localStorage` 且 key 必须以 `dm.<小程序id>.` 开头。
+
+```js
+const appId = 'my-game';
+const box = window.DamengBox;
+const useNative = !!(box && box.supports && box.supports('storage'));
+const prefix = 'dm.' + appId + '.';
+async function loadData(key, fallback) {
+  try {
+    if (useNative) { const v = await box.storage.get(key); return v === null || v === undefined ? fallback : v; }
+    const raw = localStorage.getItem(prefix + key);
+    return raw == null ? fallback : JSON.parse(raw);
+  } catch (e) { return fallback; }
+}
+async function saveData(key, value) {
+  if (useNative) { await box.storage.set(key, value); return; }
+  localStorage.setItem(prefix + key, JSON.stringify(value));
+}
+```
+
+### 10. 桌面快捷方式（v1.6.0+）
+
+外壳注册了 URL Scheme：`damengbox://open?id=<小程序id>`。配合系统「快捷指令」的「打开 URL」操作并「添加到主屏幕」，用户可为每个小程序生成独立桌面图标，点开直达该小程序（数据与盒子里共用）。
+
 ---
 
 ## 五、给小程序开发 AI 的统一实现规范（必读）
@@ -186,6 +224,7 @@ await window.DamengBox.toast("已保存到系统相册");
 4. **JSON 接口用 `responseType: "json"`**：避免页面再次 `JSON.parse`；对稳定的 GET 配置类接口加 `cacheTTL`（如 300 秒），减少重复往返。
 5. **展示下载进度**：注册 `onDownloadProgress` 并显示百分比或进度条，避免长下载时像卡死。
 6. **资源约定**：HTML/CSS/JS 使用相对路径；支持 HTML5、CSS3、JS、Canvas 2D、WebGL、WebAssembly、Web Audio、`localStorage`；**不支持**直接运行 `.ipa`。
+7. **数据持久化（v1.6.0 起必读）**：需要保留的数据（分数、进度、设置、解锁状态）一律优先用 `window.DamengBox.storage`（`set/get/remove/keys/clear`）；无 `storage` 时回退 `localStorage` 且 key 必须以 `dm.<小程序id>.` 开头（避免多小程序共用 `file://` 源互相覆盖）；建议整块 JSON 存一条；单条数据 < 1MB；不要把图片/音视频等大资源写入存储（放包内或 `downloadFile` 缓存）；不要用 IndexedDB / Service Worker / cookie / sessionStorage 存长期数据。完整说明见上方「9. 原生持久存储」。
 
 ### 标准参考实现（视频/下载类小程序）
 

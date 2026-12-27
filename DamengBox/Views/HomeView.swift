@@ -5,10 +5,13 @@ import UniformTypeIdentifiers
 struct HomeView: View {
     @StateObject private var store = MiniAppStore()
     @StateObject private var storeManager = StoreManager()
+    @StateObject private var backupManager = BackupManager()
     @State private var activeApp: MiniAppItem?
     @State private var showImporter = false
     @State private var showGuide = false
     @State private var showStore = false
+    @State private var showSettings = false
+    @State private var shortcutTarget: MiniAppItem?
     @State private var isManaging = false
     @State private var searchText = ""
     @State private var alertMessage: String?
@@ -138,6 +141,11 @@ struct HomeView: View {
                                 } label: {
                                     Label("打开", systemImage: "play.fill")
                                 }
+                                Button {
+                                    shortcutTarget = app
+                                } label: {
+                                    Label("添加到主屏幕（快捷指令）", systemImage: "square.and.arrow.up.on.square")
+                                }
                                 Button(role: .destructive) {
                                     pendingDelete = app
                                 } label: {
@@ -161,12 +169,18 @@ struct HomeView: View {
             .navigationTitle("大梦软件盒")
             .searchable(text: $searchText, prompt: "搜索工具或游戏")
             .toolbar {
-                ToolbarItem(placement: .navigationBarLeading) {
+                ToolbarItemGroup(placement: .navigationBarLeading) {
                     Button {
                         showGuide = true
                     } label: {
                         Image(systemName: "questionmark.circle")
                     }
+                    Button {
+                        showSettings = true
+                    } label: {
+                        Image(systemName: "gearshape")
+                    }
+                    .accessibilityLabel("设置")
                 }
                 ToolbarItemGroup(placement: .navigationBarTrailing) {
                     Button {
@@ -217,6 +231,12 @@ struct HomeView: View {
             }
             .sheet(isPresented: $showStore) {
                 StoreView(manager: storeManager, store: store)
+            }
+            .sheet(isPresented: $showSettings) {
+                SettingsView(backupManager: backupManager, store: store)
+            }
+            .sheet(item: $shortcutTarget) { app in
+                ShortcutGuideSheet(app: app)
             }
             .confirmationDialog(
                 pendingDelete.map { $0.isBuiltIn ? "确定隐藏「\($0.name)」吗？" : "确定删除「\($0.name)」吗？" } ?? "",
@@ -270,10 +290,30 @@ struct HomeView: View {
         .navigationViewStyle(.stack)
         .task {
             storeManager.attach(store)
+            Task { await backupManager.autoBackupIfNeeded(apps: store.apps) }
             await storeManager.silentAutoCheckIfNeeded()
         }
         .onChange(of: store.apps) { _ in
             storeManager.refreshRows()
+        }
+        .onOpenURL { url in
+            handleDeepLink(url)
+        }
+    }
+
+    private func handleDeepLink(_ url: URL) {
+        guard url.scheme?.lowercased() == "damengbox" else { return }
+        let comps = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        let host = comps?.host?.lowercased() ?? ""
+        guard host == "open" else { return }
+        guard let id = comps?.queryItems?.first(where: { $0.name == "id" })?.value, !id.isEmpty else {
+            alertMessage = "桌面链接缺少小程序 id。"
+            return
+        }
+        if let app = store.apps.first(where: { $0.id.lowercased() == id.lowercased() }) {
+            activeApp = app
+        } else {
+            alertMessage = "没有找到 ID 为「\(id)」的小程序，请先安装它。"
         }
     }
 
@@ -353,7 +393,16 @@ private struct GuideSheetView: View {
                     .font(.system(.caption, design: .monospaced))
                 }
 
-                Section(header: Text("原生能力 (window.DamengBox v1.5.0)")) {
+                Section(header: Text("设置 / 备份 / 桌面（v1.6.0+）")) {
+                    Text("• 首页左上齿轮进入「设置」：三指返回开关、备份文件夹选择（可存 iCloud/文件）、自动备份间隔（关闭/每天/每2天/每3天）、立即备份/恢复备份。")
+                    Text("• 备份内容：已装小程序（完整模式）、原生 storage（MiniAppData）、各小程序 localStorage 快照、盒子设置；下载缓存 .cache 不打包；最多保留最近 5 份。")
+                    Text("• 换签名/卸载前请先「立即备份」并确认备份文件夹在 iCloud 云盘或「文件」里；重装后重新选择该文件夹即可恢复。")
+                    Text("• 长按首页小程序 →「添加到主屏幕（快捷指令）」可按提示生成桌面独立图标（damengbox://open?id=...）。")
+                }
+                .font(.footnote)
+
+                Section(header: Text("原生能力 (window.DamengBox v1.6.0)")) {
+                    Text("• storage.get/set/remove/keys/clear — 原生持久存储（每小程序独立、随备份打包、不占 5MB localStorage 配额）")
                     Text("• 通用网络加速：连接复用、智能 Referer/UA、分片并发下载、本地缓存，所有小程序自动生效")
                     Text("• downloadFile(url 或 { url, referer, userAgent, headers }) — 下载并落盘，返回 file:// 路径")
                     Text("• onDownloadProgress(cb) / clearCache() — 下载进度与缓存清理")
@@ -362,8 +411,8 @@ private struct GuideSheetView: View {
                     Text("• httpRequest({ url, method, headers, body, responseType, cacheTTL }) — 原生请求（无跨域限制）")
                     Text("• getClipboard() / copyText(text) — 剪贴板读写")
                     Text("• getDeviceInfo() / supports(name)")
-                    Text("• setOrientation('landscape'|'portrait'|'auto')")
-                    Text("• setCloseButtonVisible(bool) / toast(msg) / close()")
+                    Text("• setOrientation('landscape'|'portrait'|'auto') / setCloseButtonVisible(bool)")
+                    Text("• toast(msg) / close()")
                 }
                 .font(.footnote)
             }
