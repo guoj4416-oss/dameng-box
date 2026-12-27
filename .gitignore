@@ -4,3 +4,7 @@ dist/
 *.xcworkspace
 DerivedData/
 .DS_Store
+
+# xtool (Windows/WSL local build)
+.build/
+xtool/

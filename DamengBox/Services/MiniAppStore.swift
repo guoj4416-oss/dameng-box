@@ -34,7 +34,7 @@ final class MiniAppStore: ObservableObject {
         var result: [MiniAppItem] = []
 
         // 1. Load built-in mini-apps (unless user hid them)
-        if let builtInRoot = Bundle.main.url(forResource: "BuiltInApps", withExtension: nil) {
+        if let builtInRoot = Self.builtInAppsRoot() {
             let builtIns = scanDirectory(builtInRoot, isBuiltIn: true)
             result.append(contentsOf: builtIns.filter { !hiddenBuiltInIds.contains($0.id) })
         }
@@ -196,6 +196,18 @@ final class MiniAppStore: ObservableObject {
         hiddenBuiltInIds.removeAll()
         UserDefaults.standard.removeObject(forKey: hiddenKey)
         reload()
+    }
+
+    /// Locate BuiltInApps in the app bundle root (XcodeGen) or the SwiftPM resource bundle (xtool build).
+    private static func builtInAppsRoot() -> URL? {
+        if let url = Bundle.main.url(forResource: "BuiltInApps", withExtension: nil) {
+            return url
+        }
+        #if SWIFT_PACKAGE
+        return Bundle.module.url(forResource: "BuiltInApps", withExtension: nil)
+        #else
+        return nil
+        #endif
     }
 
     private func scanDirectory(_ root: URL, isBuiltIn: Bool) -> [MiniAppItem] {

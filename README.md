@@ -36,3 +36,13 @@
   "description": "一句话简介"
 }
 ```
+
+> v1.4.0+ 可选 `iconFile`（如 `"icon.png"`，包内 png/jpg/webp 图片，优先于 Emoji `icon` 显示）与 `defaultHeaders`（小程序级默认请求头）。
+
+## 编译方式
+
+- **云端（主路径）**：推送到 `main` 后由 GitHub Actions `Build DamengBox IPA`（`macos-15`）编译，Artifacts 下载 `DamengBox-unsigned-ipa`。Windows 下可直接用 GitHub REST API 提交并轮询编译结果。
+- **本地 Windows（备选，免排队）**：`Package.swift` + `xtool.yml` 已就绪，按 [XTTOOL_BUILD.md](XTTOOL_BUILD.md) 在 WSL 里用 xtool 编出 `DamengBox.app` 并打成未签名 IPA。
+
+> 两种方式都必须保持 **Bundle ID `com.dameng.box`**；安装/更新一律用 Sideloadly 同一 Apple ID 覆盖安装（不要卸载旧版），数据才会保留。
+

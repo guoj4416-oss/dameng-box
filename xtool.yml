@@ -1,0 +1,4 @@
+version: 1
+bundleID: com.dameng.box
+infoPath: Support/Info-xtool.plist
+iconPath: DamengBox/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png
