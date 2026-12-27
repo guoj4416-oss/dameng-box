@@ -72,10 +72,17 @@ final class StoreManager: ObservableObject {
     private weak var appStore: MiniAppStore?
     private var catalogEntries: [StoreCatalogEntry] = []
     private var catalogBaseURL: URL?
+    private var catalogQuery: String?
     private var didAutoCheck = false
 
     init() {
-        catalogURLString = UserDefaults.standard.string(forKey: Self.catalogURLKey) ?? ""
+        let raw = UserDefaults.standard.string(forKey: Self.catalogURLKey) ?? ""
+        let fixed = Self.normalizedCatalogURL(from: raw)
+        catalogURLString = fixed
+        // 自动修正旧版本保存的错误地址（如 ?sharecode=xxx/catalog.json）
+        if !fixed.isEmpty && fixed != raw {
+            UserDefaults.standard.set(fixed, forKey: Self.catalogURLKey)
+        }
     }
 
     var updateCount: Int {
@@ -99,11 +106,19 @@ final class StoreManager: ObservableObject {
         if !s.lowercased().hasPrefix("http://") && !s.lowercased().hasPrefix("https://") {
             s = "https://" + s
         }
-        if !s.lowercased().hasSuffix(".json") {
-            if !s.hasSuffix("/") { s += "/" }
-            s += "catalog.json"
+        // 兼容修复旧版本误拼出的 ".../?sharecode=xxx/catalog.json" 地址
+        if s.contains("?"), s.lowercased().hasSuffix("/catalog.json") {
+            s = String(s.dropLast("/catalog.json".count))
         }
-        return s
+        guard var comp = URLComponents(string: s) else { return s }
+        // 只判断/修改 path，保留查询串（如托管站的 ?sharecode=...）
+        if !comp.path.lowercased().hasSuffix(".json") {
+            var path = comp.path
+            if !path.hasSuffix("/") { path += "/" }
+            path += "catalog.json"
+            comp.path = path
+        }
+        return comp.string ?? s
     }
 
     func saveCatalogURL(_ raw: String) {
@@ -216,7 +231,11 @@ final class StoreManager: ObservableObject {
             }
             let entries = try Self.decodeCatalog(data)
             catalogEntries = entries
-            catalogBaseURL = url.deletingLastPathComponent()
+            var baseComp = URLComponents(url: url, resolvingAgainstBaseURL: false)
+            catalogQuery = baseComp?.percentEncodedQuery
+            baseComp?.percentEncodedQuery = nil
+            baseComp?.percentEncodedFragment = nil
+            catalogBaseURL = baseComp?.url?.deletingLastPathComponent()
             refreshRows()
             lastSyncedAt = Date()
             if showErrors {
@@ -253,16 +272,28 @@ final class StoreManager: ObservableObject {
         return digest.map { String(format: "%02x", $0) }.joined()
     }
 
+    /// Hosted storefronts (e.g. WorkBuddy Sites) authorize every file via `?sharecode=...`.
+    /// If the catalog URL carried a query and the resolved zip URL has none, inherit it.
+    private func appendingCatalogQueryIfNeeded(_ url: URL) -> URL {
+        guard url.query == nil, let q = catalogQuery, !q.isEmpty else { return url }
+        guard var comp = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url }
+        comp.percentEncodedQuery = q
+        return comp.url ?? url
+    }
+
     private func resolveZipURL(_ raw: String) -> URL? {
-        if let url = URL(string: raw),
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        if let url = URL(string: trimmed),
            let scheme = url.scheme?.lowercased(),
            scheme == "http" || scheme == "https" {
-            return url
+            return appendingCatalogQueryIfNeeded(url)
         }
-        if let base = catalogBaseURL {
-            return URL(string: raw, relativeTo: base)?.absoluteURL
+        if let base = catalogBaseURL,
+           let resolved = URL(string: trimmed, relativeTo: base)?.absoluteURL {
+            return appendingCatalogQueryIfNeeded(resolved)
         }
-        if let url = URL(string: raw) { return url }
+        if let url = URL(string: trimmed) { return appendingCatalogQueryIfNeeded(url) }
         return nil
     }
 
