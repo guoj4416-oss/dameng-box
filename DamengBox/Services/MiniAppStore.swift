@@ -243,6 +243,7 @@ final class MiniAppStore: ObservableObject {
             description: manifest?.description ?? "",
             category: manifest?.category ?? (isLandscape ? "游戏" : "工具"),
             fullscreen: manifest?.fullscreen ?? isLandscape,
+            showCloseButton: manifest?.showCloseButton ?? true,
             isBuiltIn: isBuiltIn
         )
     }

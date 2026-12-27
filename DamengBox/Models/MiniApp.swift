@@ -10,6 +10,7 @@ struct MiniAppManifest: Codable {
     var description: String?
     var category: String?
     var fullscreen: Bool?
+    var showCloseButton: Bool?
 }
 
 struct MiniAppItem: Identifiable, Equatable {
@@ -23,6 +24,7 @@ struct MiniAppItem: Identifiable, Equatable {
     let description: String
     let category: String
     let fullscreen: Bool
+    let showCloseButton: Bool
     let isBuiltIn: Bool
 
     var orientationLabel: String {

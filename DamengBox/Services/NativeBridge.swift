@@ -9,6 +9,7 @@ final class NativeBridge: NSObject, WKScriptMessageHandler {
     weak var webView: WKWebView?
     var onClose: (() -> Void)?
     var onToast: ((String) -> Void)?
+    var onSetCloseButtonVisible: ((Bool) -> Void)?
 
     /// JavaScript injected before any page script runs so `window.DamengBox` is always ready.
     static let injectedScript: String = """
@@ -38,7 +39,7 @@ final class NativeBridge: NSObject, WKScriptMessageHandler {
       };
 
       const api = {
-        version: '1.1.0',
+        version: '1.2.0',
         isNativeBox: true,
         supports: (name) => typeof api[name] === 'function',
         getDeviceInfo: () => call('getDeviceInfo'),
@@ -58,6 +59,7 @@ final class NativeBridge: NSObject, WKScriptMessageHandler {
           return call('saveImageToPhotos', { source: String(input || '') });
         },
         setOrientation: (mode) => call('setOrientation', { mode: String(mode || 'portrait') }),
+        setCloseButtonVisible: (visible) => call('setCloseButtonVisible', { visible: Boolean(visible) }),
         toast: (message) => call('toast', { message: String(message || '') }),
         close: () => call('close')
       };
@@ -103,6 +105,11 @@ final class NativeBridge: NSObject, WKScriptMessageHandler {
             let msg = payload["message"] as? String ?? ""
             DispatchQueue.main.async { self.onToast?(msg) }
             resolve(id: id, ok: true, data: true)
+
+        case "setCloseButtonVisible":
+            let visible = payload["visible"] as? Bool ?? true
+            DispatchQueue.main.async { self.onSetCloseButtonVisible?(visible) }
+            resolve(id: id, ok: true, data: visible)
 
         case "close":
             DispatchQueue.main.async { self.onClose?() }

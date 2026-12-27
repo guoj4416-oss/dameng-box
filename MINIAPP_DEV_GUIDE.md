@@ -39,6 +39,7 @@ my-app.zip
   "version": "1.0.0",
   "orientation": "portrait",
   "fullscreen": false,
+  "showCloseButton": false,
   "category": "工具",
   "entry": "index.html",
   "description": "一句话简介"
@@ -53,6 +54,7 @@ my-app.zip
 | `version` | string | 可选 | 版本号，默认 `"1.0.0"` |
 | `orientation` | string | 可选 | `"portrait"`（竖屏，默认）/ `"landscape"`（横屏）/ `"auto"`（自适应） |
 | `fullscreen` | boolean | 可选 | `true` 隐藏状态栏与安全区留白（横屏游戏默认 `true`） |
+| `showCloseButton` | boolean | 可选 | `false` 隐藏右上角系统悬浮 `✕` 按钮（默认 `true`）。隐藏后可由小程序页面自定义“返回首页”按钮并调用 `window.DamengBox.close()`；用户随时可**三指轻点屏幕**呼出安全返回菜单 |
 | `category` | string | 可选 | 分类（如 `"工具"`、`"游戏"`），用于搜索 |
 | `entry` | string | 可选 | 入口 HTML 文件名，默认 `"index.html"` |
 | `description` | string | 可选 | 一句话简介 |
@@ -139,7 +141,19 @@ await window.DamengBox.setOrientation("landscape"); // "portrait" | "landscape" 
 await window.DamengBox.toast("已保存到系统相册");
 ```
 
-### 9. 关闭当前小程序并返回首页：`close()`
+### 9. 隐藏/显示系统右上角返回大叉 & 自定义返回首页（v1.2.0+）
+
+```js
+// 动态隐藏或显示右上角悬浮 X 按钮
+await window.DamengBox.setCloseButtonVisible(false);
+await window.DamengBox.setCloseButtonVisible(true);
+
+// 在你页面自己的“返回首页”按钮点击事件里调用：
+await window.DamengBox.close();
+```
+> 注：隐藏大叉后，用户随时可以通过 **三指轻点屏幕任意位置** 呼出系统安全菜单（选择「返回首页」或「显示右上角关闭按钮」），不用担心误触或卡死。
+
+### 10. 关闭当前小程序并返回首页：`close()`
 
 ```js
 await window.DamengBox.close();
