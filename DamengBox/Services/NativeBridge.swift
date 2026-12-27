@@ -437,7 +437,7 @@ final class NativeBridge: NSObject, WKScriptMessageHandler {
             // Single-connection fallback (still uses tuned session + smart headers)
             var req = URLRequest(url: url, timeoutInterval: 180)
             req.httpMethod = "GET"
-            applyCommonHeaders(to: &req, url: url, payload: payload, isMedia: true)
+            self.applyCommonHeaders(to: &req, url: url, payload: payload, isMedia: true)
             Self.networkSession.downloadTask(with: req) { tempURL, resp, downloadError in
                 if let downloadError = downloadError {
                     return completion(.failure("下载失败: \(downloadError.localizedDescription)"))
