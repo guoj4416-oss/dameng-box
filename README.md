@@ -16,6 +16,8 @@
    - `httpRequest({ url, method, headers, body, responseType, cacheTTL })` — 原生请求（绕开网页 CORS 限制）
    - `setOrientation("landscape" | "portrait" | "auto")` — 动态切换方向
    - `setCloseButtonVisible(bool)` / `toast(message)` / `close()` — 悬浮按钮、轻提示与返回首页
+   - `openInSafari(url)` — 应用内全屏 Safari 打开 http/https（共享 Safari Cookie/登录态，Done 返回），resolve `{opened:true}`（v1.7.0+）
+   - `openExternal(url)` — 调起系统默认浏览器打开 http/https，resolve `{opened:true}`（v1.7.0+）
    - `getDeviceInfo()` / `supports(name)` — 设备信息与能力检测
 5. **内置 2 个示例**：
    - `🎬 视频去水印`（支持剪贴板自动读取、视频预览、原生保存到相册）

@@ -1,4 +1,4 @@
-# 大梦软件盒（DamengBox）小程序 / 横屏游戏开发说明 v1.6.0
+# 大梦软件盒（DamengBox）小程序 / 横屏游戏开发说明 v1.7.0
 
 将本文件直接发给任何 AI，告诉它：**「请严格按照这份规范开发并打包成 `.zip`」**，即可一键导入「大梦软件盒」运行。
 
@@ -11,7 +11,7 @@
 - **桥接实现**：`DamengBox/Services/NativeBridge.swift`
 - **加载与导入**：`DamengBox/Services/MiniAppStore.swift`
 - **容器与方向控制**：`DamengBox/Views/MiniAppContainerView.swift`
-- **当前外壳版本**：`v1.3.0`（Build `4`），Bundle ID 固定 `com.dameng.box`
+- **当前外壳版本**：`v1.7.0`（Build `10`），Bundle ID 固定 `com.dameng.box`
 
 > **v1.3.0 起平台级网络加速对所有小程序自动生效，无需逐个定制**：连接复用与更大 HTTP 缓存、常见平台智能 `Referer/UA`、大文件 HEAD 探测 + `Range` 分片并发下载、下载结果本地缓存、`saveVideoToPhotos` 命中缓存免二次下载、按小程序 ID 的 WKWebView 热复用。老小程序零改动即可受益。
 
@@ -212,6 +212,30 @@ async function saveData(key, value) {
 
 外壳注册了 URL Scheme：`damengbox://open?id=<小程序id>`。配合系统「快捷指令」的「打开 URL」操作并「添加到主屏幕」，用户可为每个小程序生成独立桌面图标，点开直达该小程序（数据与盒子里共用）。
 
+### 11. 打开外部网页：`openInSafari` / `openExternal`（v1.7.0+）
+
+```js
+// 1) 应用内 Safari（SFSafariViewController，全屏，与 Safari 共享 Cookie/登录态，如 Google 登录可用；点 Done 返回小程序）
+try {
+  const r = await window.DamengBox.openInSafari("https://accounts.google.com/");
+  // r => { opened: true }
+} catch (e) {
+  // 非 http/https、缺少 host、或当前无法展示页面时 reject
+}
+
+// 2) 调起系统默认浏览器（离开盒子，用户需自行切回）
+try {
+  const r = await window.DamengBox.openExternal("https://example.com/");
+  // r => { opened: true }
+} catch (e) { /* reject */ }
+```
+
+- **仅允许 `http` / `https` 且 host 非空的地址**；`javascript:`、`file:`、`data:` 等会被拒绝（Promise reject）。
+- `openInSafari(url)`：在盒子内以全屏 `SFSafariViewController` 打开，**共享 Safari 的 Cookie 与登录态**（需要登录第三方账号、走 OAuth 授权页时首选），关闭（Done）后回到小程序原页面与状态；成功 resolve `{ opened: true }`。
+- `openExternal(url)`：调用 `UIApplication.shared.open` 交给系统浏览器/对应 App 打开，成功 resolve `{ opened: true }`，失败 reject。
+- 老外壳（v1.7.0 之前）没有这两个方法：先 `window.DamengBox.supports('openInSafari')` 判断，没有时回退 `window.open(url, '_blank')` 或直接显示可复制链接。
+- 建议：账号登录/授权页用 `openInSafari`（留在盒子内、登录态共享）；需要用户用系统浏览器或其它 App 完成的场景才用 `openExternal`。
+
 ---
 
 ## 五、给小程序开发 AI 的统一实现规范（必读）
@@ -225,6 +249,7 @@ async function saveData(key, value) {
 5. **展示下载进度**：注册 `onDownloadProgress` 并显示百分比或进度条，避免长下载时像卡死。
 6. **资源约定**：HTML/CSS/JS 使用相对路径；支持 HTML5、CSS3、JS、Canvas 2D、WebGL、WebAssembly、Web Audio、`localStorage`；**不支持**直接运行 `.ipa`。
 7. **数据持久化（v1.6.0 起必读）**：需要保留的数据（分数、进度、设置、解锁状态）一律优先用 `window.DamengBox.storage`（`set/get/remove/keys/clear`）；无 `storage` 时回退 `localStorage` 且 key 必须以 `dm.<小程序id>.` 开头（避免多小程序共用 `file://` 源互相覆盖）；建议整块 JSON 存一条；单条数据 < 1MB；不要把图片/音视频等大资源写入存储（放包内或 `downloadFile` 缓存）；不要用 IndexedDB / Service Worker / cookie / sessionStorage 存长期数据。完整说明见上方「9. 原生持久存储」。
+8. **外部网页（v1.7.0 起）**：需要登录第三方账号 / 走网页授权时用 `window.DamengBox.openInSafari(url)`（应用内全屏 Safari，共享 Safari Cookie）；需要交给系统浏览器才用 `openExternal(url)`；先用 `supports('openInSafari')` 检测并降级。只允许 http/https。
 
 ### 标准参考实现（视频/下载类小程序）
 

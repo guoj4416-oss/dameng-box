@@ -3,6 +3,7 @@ import WebKit
 import UIKit
 import Photos
 import CryptoKit
+import SafariServices
 
 final class NativeBridge: NSObject, WKScriptMessageHandler {
     static let handlerName = "DamengBoxBridge"
@@ -94,7 +95,7 @@ final class NativeBridge: NSObject, WKScriptMessageHandler {
       };
 
       const api = {
-        version: '1.6.0',
+        version: '1.7.0',
         isNativeBox: true,
         supports: (name) => {
           if (name === 'storage') return !!(api.storage && typeof api.storage.get === 'function');
@@ -135,7 +136,9 @@ final class NativeBridge: NSObject, WKScriptMessageHandler {
         setOrientation: (mode) => call('setOrientation', { mode: String(mode || 'portrait') }),
         setCloseButtonVisible: (visible) => call('setCloseButtonVisible', { visible: Boolean(visible) }),
         toast: (message) => call('toast', { message: String(message || '') }),
-        close: () => call('close')
+        close: () => call('close'),
+        openInSafari: (url) => call('openInSafari', { url: String(url || '') }),
+        openExternal: (url) => call('openExternal', { url: String(url || '') })
       };
 
       window.DamengBox = api;
@@ -157,7 +160,7 @@ final class NativeBridge: NSObject, WKScriptMessageHandler {
                 "platform": "iOS",
                 "systemVersion": device.systemVersion,
                 "model": device.model,
-                "boxVersion": Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.6.0"
+                "boxVersion": Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.7.0"
             ]
             resolve(id: id, ok: true, data: info)
 
@@ -188,6 +191,12 @@ final class NativeBridge: NSObject, WKScriptMessageHandler {
         case "close":
             DispatchQueue.main.async { self.onClose?() }
             resolve(id: id, ok: true, data: true)
+
+        case "openInSafari":
+            handleOpenInSafari(id: id, payload: payload)
+
+        case "openExternal":
+            handleOpenExternal(id: id, payload: payload)
 
         case "httpRequest":
             handleHttpRequest(id: id, payload: payload)
@@ -221,6 +230,83 @@ final class NativeBridge: NSObject, WKScriptMessageHandler {
 
         default:
             resolve(id: id, ok: false, error: "未知接口: \(action)")
+        }
+    }
+
+    // MARK: - Open URL (in-app Safari / system browser)
+
+    /// Only allow http/https URLs with a non-empty host (rejects javascript:, file:, data:, etc.).
+    private static func validatedWebURL(_ raw: String) -> URL? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              let url = URL(string: trimmed),
+              let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https",
+              let host = url.host,
+              !host.isEmpty else { return nil }
+        return url
+    }
+
+    /// Top-most view controller on the key window, used to present SFSafariViewController.
+    private func topViewController() -> UIViewController? {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let scene = scenes.first { $0.activationState == .foregroundActive } ?? scenes.first
+        guard let window = scene?.windows.first(where: { $0.isKeyWindow }) ?? scene?.windows.first else {
+            return nil
+        }
+        var top = window.rootViewController
+        while true {
+            if let presented = top?.presentedViewController {
+                top = presented
+            } else if let nav = top as? UINavigationController, let visible = nav.visibleViewController {
+                top = visible
+            } else if let tab = top as? UITabBarController, let selected = tab.selectedViewController {
+                top = selected
+            } else {
+                break
+            }
+        }
+        return top
+    }
+
+    /// Open an http/https URL in SFSafariViewController (full screen, shares Safari cookies / login, Done to dismiss).
+    private func handleOpenInSafari(id: String, payload: [String: Any]) {
+        let raw = payload["url"] as? String ?? ""
+        guard let url = Self.validatedWebURL(raw) else {
+            resolve(id: id, ok: false, error: "无效的链接（仅支持 http/https）")
+            return
+        }
+        DispatchQueue.main.async {
+            guard let presenter = self.topViewController(), presenter.view.window != nil else {
+                self.resolve(id: id, ok: false, error: "无法打开页面：找不到当前视图")
+                return
+            }
+            let config = SFSafariViewController.Configuration()
+            config.entersReaderIfAvailable = false
+            let safari = SFSafariViewController(url: url, configuration: config)
+            safari.dismissButtonStyle = .done
+            safari.modalPresentationStyle = .fullScreen
+            presenter.present(safari, animated: true) {
+                self.resolve(id: id, ok: true, data: ["opened": true])
+            }
+        }
+    }
+
+    /// Open an http/https URL in the system browser via UIApplication.open.
+    private func handleOpenExternal(id: String, payload: [String: Any]) {
+        let raw = payload["url"] as? String ?? ""
+        guard let url = Self.validatedWebURL(raw) else {
+            resolve(id: id, ok: false, error: "无效的链接（仅支持 http/https）")
+            return
+        }
+        DispatchQueue.main.async {
+            UIApplication.shared.open(url, options: [:]) { success in
+                if success {
+                    self.resolve(id: id, ok: true, data: ["opened": true])
+                } else {
+                    self.resolve(id: id, ok: false, error: "无法打开系统浏览器")
+                }
+            }
         }
     }
 
